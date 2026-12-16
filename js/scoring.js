@@ -3,10 +3,14 @@
 //  multi   — 2 ұпай: толық дұрыс 2, бір қате (артық не жетіспейтін) 1, әйтпесе 0
 //  order   — 1 ұпай: тек толық дұрыс реттілік
 //  match   — 2 ұпай: барлық жұп дұрыс 2, бір қате 1, әйтпесе 0
+//  essay   — q.max ұпай (олимпиада эссесі: 10); автоматты 0, ұпайды мұғалім рубрика бойынша қояды
 
 export function questionMax(q) {
+  if (q.type === 'essay') return q.max || 10;
   return q.type === 'multi' || q.type === 'match' ? 2 : 1;
 }
+
+export const needsGrading = (questions) => questions.some((q) => q.type === 'essay');
 
 export function scoreQuestion(q, given) {
   const max = questionMax(q);
@@ -31,7 +35,7 @@ export function scoreQuestion(q, given) {
       points = errors === 0 ? 2 : errors === 1 ? 1 : 0;
     }
   }
-  return { points, max, correct: points === max };
+  return q.type === 'essay' ? { points, max, correct: false, manual: true } : { points, max, correct: points === max };
 }
 
 export function maxPoints(questions) {

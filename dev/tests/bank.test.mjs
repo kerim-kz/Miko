@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ALL_SETS, UBT_SETS, CRITICAL_SETS, SCHOOL_SETS, getSet } from '../../js/data/index.js';
+import { ALL_SETS, UBT_SETS, CRITICAL_SETS, SCHOOL_SETS, OLYMPIAD_SETS, OLYMPIAD_PENDING, CHRONO_SETS, getSet } from '../../js/data/index.js';
+import { CHRONOLOGY } from '../../js/data/chronology.js';
 import { maxPoints } from '../../js/scoring.js';
 
 const isPerm = (a, n) => Array.isArray(a) && a.length === n && new Set(a).size === n && a.every((v) => Number.isInteger(v) && v >= 0 && v < n);
@@ -11,10 +12,15 @@ test('әр сұрақтың құрылымы дұрыс', () => {
     for (const [i, q] of set.questions.entries()) {
       const where = `${set.id} #${i + 1}`;
       assert.ok(q.q && q.q.length > 5, where + ' мәтін');
-      assert.ok(q.explain && q.explain.length > 5, where + ' түсіндірме');
+      if (q.type !== 'essay') assert.ok(q.explain && q.explain.length > 5, where + ' түсіндірме');
       if (q.type === 'single') {
-        assert.equal(q.options.length, 4, where);
-        assert.ok(Number.isInteger(q.answer) && q.answer >= 0 && q.answer < 4, where);
+        const n = set.section === 'olympiad' ? 5 : 4;
+        assert.equal(q.options.length, n, where);
+        assert.ok(Number.isInteger(q.answer) && q.answer >= 0 && q.answer < n, where);
+      } else if (q.type === 'essay') {
+        assert.equal(q.max, 10, where);
+        assert.equal(q.criteria.reduce((a, c) => a + c.max, 0), 10, where + ' критерийлер 3+3+4');
+        assert.ok(q.topic, where);
       } else if (q.type === 'multi') {
         assert.equal(q.options.length, 6, where);
         assert.ok(q.answer.length >= 1 && q.answer.length <= 3, where);
@@ -75,4 +81,51 @@ test('id бірегей және getSet табады', () => {
   assert.equal(new Set(ids).size, ids.length);
   assert.equal(getSet(ids[0]).id, ids[0]);
   assert.equal(getSet('жоқ'), undefined);
+});
+
+test('олимпиада: 10-сынып кілті PDF-тегі ресми кілтпен сәйкес', () => {
+  const key = 'ACDDCECBEECBDCEEDCECEBCCADCCDBCABDCBBBAB';
+  const s = getSet('olymp-kz-10-r2');
+  assert.equal(s.questions.length, 40);
+  assert.equal(s.questions.map((q) => 'ABCDE'[q.answer]).join(''), key);
+  assert.equal(maxPoints(s.questions), 40);
+});
+
+test('олимпиада: 9-сынып эссесі 5 × 10 = 50 ұпай; 11-сынып кілт келгенше жабық', () => {
+  const e = getSet('olymp-kz-9-r1');
+  assert.equal(e.questions.length, 5);
+  assert.equal(maxPoints(e.questions), 50);
+  assert.ok(e.essay);
+  assert.equal(getSet('olymp-kz-11-r2'), undefined, '11-сынып кілтсіз тапсыруға ашылмауы керек');
+  assert.deepEqual(OLYMPIAD_PENDING.map((s) => s.id), ['olymp-kz-11-r2']);
+  assert.equal(OLYMPIAD_PENDING[0].questions.length, 40);
+  for (const q of OLYMPIAD_PENDING[0].questions) assert.equal(q.options.length, 5);
+  assert.equal(OLYMPIAD_SETS.length, 2);
+});
+
+test('хронология: 100 дата, кезеңдер толық, жаттығулар бір мағыналы', () => {
+  assert.equal(CHRONOLOGY.length, 100);
+  assert.equal(new Set(CHRONOLOGY.map((x) => x.event)).size, 100, 'оқиға мәтіндері қайталанбауы керек');
+  for (const x of CHRONOLOGY) assert.ok(x.from <= x.to && x.era >= 1 && x.era <= 9, String(x.n));
+  const byEvent = new Map(CHRONOLOGY.map((x) => [x.event, x]));
+  const byDate = (d) => CHRONOLOGY.filter((x) => x.date === d);
+  const overlap = (a, b) => !(a.to < b.from || b.to < a.from);
+  assert.equal(CHRONO_SETS.length, 4);
+  for (const s of CHRONO_SETS) {
+    assert.ok(s.questions.length >= 12, s.id);
+    for (const q of s.questions) {
+      if (q.type === 'single') {
+        const ev = byEvent.get(q.q.slice(1, q.q.indexOf('» —')));
+        assert.ok(ev, q.q);
+        assert.equal(q.options[q.answer], ev.date);
+        // бірде-бір қате нұсқа дұрыс жауаппен уақыт бойынша қиылыспауы керек
+        for (const [k, d] of q.options.entries()) if (k !== q.answer) for (const o of byDate(d)) assert.ok(!overlap(o, ev), `${s.id}: ${d} vs ${ev.date}`);
+      } else if (q.type === 'order') {
+        const evs = q.answer.map((k) => byEvent.get(q.items[k]));
+        for (let i = 1; i < evs.length; i++) assert.ok(evs[i - 1].to < evs[i].from, s.id + ' рет');
+      } else if (q.type === 'match') {
+        q.left.forEach((l, i) => assert.equal(q.right[q.answer[i]], byEvent.get(l).date));
+      }
+    }
+  }
 });

@@ -1,12 +1,15 @@
 import { h, clear, toast, confirmDialog, fmtDuration } from './ui.js';
-import { scoreQuestion, scoreTest, questionMax } from './scoring.js';
+import { scoreQuestion, scoreTest, questionMax, needsGrading } from './scoring.js';
 
 const TYPE_HINT = {
   single: 'Бір дұрыс жауапты таңдаңыз',
   multi: 'Бір немесе бірнеше дұрыс жауапты таңдаңыз (2 ұпай: бір қате — 1 ұпай)',
   order: 'Оқиғаларды ретімен басыңыз: алдымен ең ертесін',
   match: 'Сол жақтағы әр элементке сәйкес жауапты таңдаңыз (2 ұпай: бір қате — 1 ұпай)',
+  essay: 'Тарихи шығарма (эссе) түрінде жазыңыз: ресми тарихнама тұжырымдарымен қатар өз ұстанымыңызды дәлелдеңіз. Жұмысты мұғалім төмендегі критерийлер бойынша бағалайды.',
 };
+const ESSAY_LIMIT = 12000;
+const wordCount = (t) => (t || '').trim().split(/\s+/).filter(Boolean).length;
 
 // Жауапты оқуға ыңғайлы мәтінге айналдыру (нәтиже мұғалімге осы түрде сақталады)
 export function answerText(q, given) {
@@ -15,12 +18,14 @@ export function answerText(q, given) {
   if (q.type === 'multi') return Array.isArray(given) && given.length ? [...given].sort((a, b) => a - b).map((i) => q.options[i]).join('; ') : none;
   if (q.type === 'order') return Array.isArray(given) && given.length ? given.map((i) => q.items[i]).join(' → ') : none;
   if (q.type === 'match') return Array.isArray(given) && given.some((v) => v != null) ? q.left.map((l, i) => `${l} — ${given[i] != null ? q.right[given[i]] : '?'}`).join('; ') : none;
+  if (q.type === 'essay') return typeof given === 'string' && given.trim() ? given.trim() : none;
   return none;
 }
 
 const isAnswered = (q, a) => {
   if (a == null) return false;
   if (q.type === 'single') return Number.isInteger(a);
+  if (q.type === 'essay') return typeof a === 'string' && a.trim().length > 0;
   if (q.type === 'match') return Array.isArray(a) && a.every((v) => v != null);
   return Array.isArray(a) && a.length > 0;
 };
@@ -97,6 +102,7 @@ export function runTest(root, { set, mode, user, onSubmit }) {
     cardEl.appendChild(h('div', { class: 'q-top' },
       h('span', { class: 'q-num' }, `${i + 1} / ${qs.length}`),
       h('span', { class: 'q-points' }, `${questionMax(q)} ұпай`)));
+    if (q.topic) cardEl.appendChild(h('blockquote', { class: 'source' }, h('div', { class: 'source-label' }, '🖋 Тақырып'), q.topic));
     if (q.source) cardEl.appendChild(h('blockquote', { class: 'source' }, h('div', { class: 'source-label' }, '📜 Тарихи дерек / мәтін'), q.source));
     cardEl.appendChild(h('p', { class: 'q-text' }, q.q));
     cardEl.appendChild(h('p', { class: 'q-hint' }, TYPE_HINT[q.type]));
@@ -109,7 +115,7 @@ export function runTest(root, { set, mode, user, onSubmit }) {
     }
     cardEl.appendChild(h('div', { class: 'q-nav' },
       h('button', { class: 'btn btn-ghost', disabled: i === 0, onclick: () => go(i - 1) }, '← Алдыңғы'),
-      !exam && !locked ? h('button', { class: 'btn btn-gold', disabled: !isAnswered(q, a), onclick: () => { st.checked[i] = true; persist(); renderGrid(); renderCard(); } }, 'Тексеру') : null,
+      !exam && !locked && q.type !== 'essay' ? h('button', { class: 'btn btn-gold', disabled: !isAnswered(q, a), onclick: () => { st.checked[i] = true; persist(); renderGrid(); renderCard(); } }, 'Тексеру') : null,
       i < qs.length - 1
         ? h('button', { class: 'btn btn-primary', onclick: () => go(i + 1) }, 'Келесі →')
         : h('button', { class: 'btn btn-primary', onclick: () => finish(false) }, 'Аяқтау')));
@@ -157,6 +163,20 @@ export function runTest(root, { set, mode, user, onSubmit }) {
           onchange: (e) => { const next = [...cur]; next[i] = e.target.value === '' ? null : Number(e.target.value); setAnswer(next); },
         }, h('option', { value: '' }, '— таңдаңыз —'), q.right.map((r, k) => h('option', { value: String(k), selected: cur[i] === k }, r))))));
     }
+    if (q.type === 'essay') {
+      const counter = h('span', { class: 'muted small' });
+      const showCount = (t) => { counter.textContent = `${wordCount(t)} сөз · ${(t || '').length}/${ESSAY_LIMIT} таңба`; };
+      const area = h('textarea', {
+        class: 'essay-input', rows: 14, maxlength: ESSAY_LIMIT, disabled: locked, placeholder: 'Жауабыңызды осында жазыңыз…', 'aria-label': 'Эссе мәтіні',
+        // Карточканы қайта салмаймыз — әйтпесе курсор жоғалады
+        oninput: (e) => { st.answers[st.index] = e.target.value; persist(); renderGrid(); showCount(e.target.value); },
+      });
+      area.value = typeof a === 'string' ? a : '';
+      showCount(area.value);
+      return h('div', { class: 'essay' }, area, h('div', { class: 'essay-meta' }, counter),
+        h('div', { class: 'criteria' }, h('b', null, 'Бағалау критерийлері'),
+          h('ol', null, (q.criteria || []).map((c) => h('li', null, c.t, h('span', { class: 'badge' }, `${c.max} ұпай`))))));
+    }
     return h('p', null, 'Белгісіз сұрақ түрі');
   }
 
@@ -169,13 +189,16 @@ export function runTest(root, { set, mode, user, onSubmit }) {
     }
     submitting = true; clearInterval(timer);
     const { score, max, details } = scoreTest(qs, st.answers);
+    const manual = needsGrading(qs);
     const draft = {
+      ...(manual ? { status: 'pending' } : {}),
       setId: set.id, title: set.title, subject: set.subject, section: set.section, kind: set.kind || '', grade: set.grade || '',
       mode, score, max, percent: max ? Math.round((score / max) * 100) : 0,
       durationSec: Math.round((Math.min(Date.now(), deadline || Infinity) - st.startedAt) / 1000),
       items: qs.map((q, i) => ({
         n: i + 1, type: q.type, q: q.q, source: q.source || '', given: answerText(q, st.answers[i]), correct: answerText(q, q.answer),
         points: details[i].points, max: details[i].max, explain: q.explain || '',
+        ...(q.type === 'essay' ? { topic: q.topic || '', criteria: (q.criteria || []).map((c) => ({ t: c.t, max: c.max })) } : {}),
       })),
     };
     try {

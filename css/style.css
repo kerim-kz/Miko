@@ -106,7 +106,7 @@ p { margin: 0 0 .8em; }
 .hero-stats { display: grid; gap: 12px; }
 .hero-stats div { background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .15); border-radius: var(--radius); padding: 16px 20px; display: flex; align-items: baseline; gap: 12px; }
 .hero-stats b { font-family: var(--serif); font-size: 2rem; color: var(--gold); }
-.features { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: -36px 0 32px; position: relative; }
+.features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: -36px 0 32px; position: relative; }
 .feature { background: var(--card); border-radius: var(--radius); padding: 22px; box-shadow: var(--shadow); text-decoration: none; color: inherit; border: 1px solid var(--line); transition: transform .15s, box-shadow .15s; }
 .feature:hover { transform: translateY(-3px); box-shadow: 0 10px 30px rgba(16, 24, 40, .12); }
 .feature p { color: var(--muted); font-size: .92rem; margin: 0; }
@@ -288,6 +288,56 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--n
 .toast.out { opacity: 0; transform: translateY(8px); }
 .site-footer { border-top: 1px solid var(--line); padding: 20px 0; color: var(--muted); font-size: .85rem; background: #fff; }
 
+/* ── Олимпиада ── */
+.section-title { font-size: 1.25rem; margin: 28px 0 12px; }
+.olymp-card { display: flex; flex-direction: column; gap: 6px; }
+.olymp-card.is-locked { opacity: .85; background: #fbfaf6; }
+.olymp-head { display: flex; gap: 14px; align-items: center; margin-bottom: 6px; }
+.olymp-head h2 { margin: 0; font-size: 1.2rem; }
+.grade-badge { flex: none; width: 56px; height: 56px; border-radius: 14px; background: var(--navy); color: #fff; display: grid; place-items: center; align-content: center; font-family: var(--serif); font-size: 1.5rem; font-weight: 700; line-height: 1; }
+.grade-badge small { font-family: system-ui, sans-serif; font-size: .6rem; font-weight: 600; opacity: .8; margin-top: 2px; }
+.olymp-topic { display: flex; flex-direction: column; gap: 2px; background: #fbf7ec; border-left: 4px solid var(--gold); padding: 10px 14px; border-radius: 0 10px 10px 0; font-family: var(--serif); font-size: 1.05rem; }
+.olymp-qs { margin: 4px 0 0; padding-left: 22px; }
+.olymp-qs li { padding: 3px 0; }
+.rubric { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; background: #fff; }
+.rubric summary { cursor: pointer; font-weight: 700; color: var(--navy); }
+.rubric .table { margin-top: 8px; }
+.tips { margin: 8px 0 0; padding-left: 20px; }
+.tips li { padding: 3px 0; }
+.olymp-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 14px; margin-top: auto; }
+
+/* ── Эссе ── */
+.essay-input { width: 100%; min-height: 260px; font: inherit; font-family: var(--serif); font-size: 1.05rem; line-height: 1.6; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; resize: vertical; background: #fffdf8; }
+.essay-input:focus { outline: 2px solid var(--gold); border-color: var(--gold); }
+.essay-meta { display: flex; justify-content: flex-end; margin: 4px 0 12px; }
+.criteria { background: #f6f8fb; border-radius: 10px; padding: 12px 16px; font-size: .9rem; }
+.criteria ol { margin: 6px 0 0; padding-left: 20px; }
+.criteria li { padding: 3px 0; }
+.criteria .badge, .marks .badge { margin-left: 8px; }
+.essay-text { white-space: pre-wrap; font-family: var(--serif); line-height: 1.6; background: #fffdf8; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 8px 0; max-height: 420px; overflow: auto; }
+.review-item.wait { border-left-color: var(--gold); }
+.badge.pending, a.badge.pending { background: #fbf1dc; color: #8a5a00; text-decoration: none; }
+.ring-wait { --p: 0; }
+.ring-wait b { font-size: 2.2rem; }
+.grade-box { display: grid; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.grade-row { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; font-size: .9rem; }
+.grade-row select { min-width: 92px; }
+.marks { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; font-size: .9rem; }
+.marks li { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+.grade-bar { position: sticky; bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--navy); color: #fff; padding: 12px 18px; border-radius: 14px; margin-top: 16px; box-shadow: 0 10px 30px rgba(16, 24, 40, .25); }
+.grade-bar b { font-family: var(--serif); font-size: 1.3rem; }
+a.stat.stat-warn { text-decoration: none; border-color: #f0d9a8; background: #fdf4e3; }
+a.stat.stat-warn b { color: #8a5a00; }
+
+/* ── Хронология ── */
+.search { flex: 1; min-width: 240px; font: inherit; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.era h3 { margin-top: 0; }
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li { display: grid; grid-template-columns: 34px 200px 1fr; gap: 12px; align-items: baseline; padding: 9px 0; border-top: 1px solid var(--line); }
+.timeline li:first-child { border-top: 0; }
+.t-num { color: var(--muted); font-size: .8rem; text-align: right; }
+.t-date { color: var(--navy); font-family: var(--serif); }
+
 /* ── Responsive ── */
 @media (max-width: 960px) {
   .features { grid-template-columns: repeat(2, 1fr); }
@@ -315,4 +365,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--n
   .match-row, .answers { grid-template-columns: 1fr; }
   .card { padding: 18px; }
   .runner-meta { width: 100%; justify-content: space-between; }
+  .timeline li { grid-template-columns: 28px 1fr; }
+  .timeline .t-event { grid-column: 2; }
+  .grade-row { grid-template-columns: 1fr; }
 }

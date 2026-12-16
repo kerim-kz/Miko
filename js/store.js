@@ -11,6 +11,7 @@
 //  saveResult(r)                       → id
 //  myResults(), allResults(), allUsers(), getResult(id)
 //  listQuestions(), addQuestion(q), deleteQuestion(id), deleteResult(id)
+//  gradeResult(id, {items, score, percent}) — мұғалім эссені рубрика бойынша бағалайды
 
 export const LOGIN_RE = /^[a-z0-9._-]{3,30}$/;
 const EMAIL_DOMAIN = 'tarih-ordasy.app';
@@ -87,6 +88,15 @@ function createDemoStore() {
       return r;
     },
     async deleteResult(id) { requireTeacher(); write(K.results, read(K.results, []).filter((r) => r.id !== id)); },
+    async gradeResult(id, { items, score, percent }) {
+      const p = requireTeacher();
+      const all = read(K.results, []);
+      const r = all.find((x) => x.id === id);
+      if (!r) throw new StoreError('Нәтиже табылмады.');
+      if (!(score >= 0 && score <= r.max)) throw new StoreError('Ұпай шектен тыс.');
+      Object.assign(r, { items, score, percent, status: 'graded', gradedBy: p.uid, gradedAt: Date.now() });
+      write(K.results, all);
+    },
     async allUsers() { requireTeacher(); return read(K.users, []).map(publicProfile); },
     async listQuestions() { return read(K.questions, []); },
     async addQuestion(q) {
@@ -200,6 +210,10 @@ async function createFirebaseStore(config) {
       return wrap(async () => { const s = await F.getDoc(F.doc(db, 'results', id)); if (!s.exists()) throw new StoreError('Нәтиже табылмады.'); return fromDoc(s); });
     },
     async deleteResult(id) { requireTeacher(); return wrap(() => F.deleteDoc(F.doc(db, 'results', id))); },
+    async gradeResult(id, { items, score, percent }) {
+      const p = requireTeacher();
+      return wrap(() => F.updateDoc(F.doc(db, 'results', id), { items, score, percent, status: 'graded', gradedBy: p.uid, gradedAt: F.serverTimestamp() }));
+    },
     async allUsers() {
       requireTeacher();
       return wrap(async () => (await F.getDocs(F.collection(db, 'users'))).docs.map((d) => { const x = d.data(); return { uid: d.id, name: x.name, login: x.login, role: x.role, className: x.className || '' }; }));

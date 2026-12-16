@@ -1,7 +1,10 @@
 import { h, clear, toast, confirmDialog, fmtDate, fmtDuration, pct, levelClass, downloadCsv } from './ui.js';
 import { SUBJECTS, KINDS, GRADES, SCHOOL_SETS, schoolSetId } from './data/index.js';
 
-export const SECTION_LABEL = { ubt: 'ҰБТ', critical: 'Сыни ойлау', school: 'БЖБ/ТЖБ' };
+export const SECTION_LABEL = { ubt: 'ҰБТ', critical: 'Сыни ойлау', school: 'БЖБ/ТЖБ', olympiad: 'Олимпиада', chrono: 'Хронология' };
+// Эссесі бар жұмыс мұғалім бағалағанша «күтуде» тұрады — орташа көрсеткішке кірмейді
+export const isPending = (r) => r.status === 'pending';
+export const avgPct = (rs) => { const done = rs.filter((r) => !isPending(r)); return done.length ? Math.round(done.reduce((s, r) => s + pct(r.score, r.max), 0) / done.length) : null; };
 export const MODE_LABEL = { exam: 'Сынақ', practice: 'Жаттығу' };
 
 export const testKindLabel = (r) => (r.section === 'school' ? (KINDS[r.kind] || 'БЖБ/ТЖБ') : SECTION_LABEL[r.section] || '—');
@@ -29,7 +32,8 @@ export async function renderTeacher(root, { store, user, tab = 'results', params
       h('div', null, h('div', { class: 'eyebrow' }, 'Мұғалім кабинеті'), h('h1', null, user.name)),
       h('div', { class: 'stat-row' },
         stat(students.length, 'оқушы'), stat(results.length, 'тапсырылған тест'),
-        stat(results.length ? Math.round(results.reduce((s, r) => s + pct(r.score, r.max), 0) / results.length) + '%' : '—', 'орташа нәтиже'))),
+        stat(avgPct(results) == null ? '—' : avgPct(results) + '%', 'орташа нәтиже'),
+        results.some(isPending) ? h('a', { class: 'stat stat-warn', href: '#/cabinet/results?status=pending' }, h('b', null, results.filter(isPending).length), h('span', null, 'бағалау керек')) : null)),
     h('nav', { class: 'tabs' }, tabs.map(([id, label]) => h('a', { href: `#/cabinet/${id}`, class: 'tab' + (tab === id ? ' active' : '') }, label))),
     body);
 
@@ -41,7 +45,7 @@ export async function renderTeacher(root, { store, user, tab = 'results', params
 const stat = (value, label) => h('div', { class: 'stat' }, h('b', null, value), h('span', null, label));
 
 function renderResults(root, { store, results, classes, params }) {
-  const f = { cls: params.get('class') || '', subject: '', section: '', mode: '', q: params.get('student') || '' };
+  const f = { cls: params.get('class') || '', subject: '', section: '', mode: '', status: params.get('status') || '', q: params.get('student') || '' };
   const sel = (key, label, options) => h('label', { class: 'field-inline' }, label,
     h('select', { onchange: (e) => { f[key] = e.target.value; draw(); } },
       h('option', { value: '' }, 'Барлығы'), options.map(([v, t]) => h('option', { value: v, selected: f[key] === v }, t))));
@@ -51,14 +55,16 @@ function renderResults(root, { store, results, classes, params }) {
   const filtered = () => results.filter((r) =>
     (!f.cls || r.className === f.cls) && (!f.subject || r.subject === f.subject) &&
     (!f.section || (r.section === 'school' ? r.kind : r.section) === f.section) && (!f.mode || r.mode === f.mode) &&
+    (!f.status || (f.status === 'pending') === isPending(r)) &&
     (!f.q || (r.name || '').toLowerCase().includes(f.q.toLowerCase())));
 
   root.append(
     h('div', { class: 'filters' },
       sel('cls', 'Сынып', classes.map((c) => [c, c])),
       sel('subject', 'Пән', Object.entries(SUBJECTS)),
-      sel('section', 'Бөлім', [['ubt', 'ҰБТ'], ['critical', 'Сыни ойлау'], ['bjb', 'БЖБ'], ['tjb', 'ТЖБ']]),
+      sel('section', 'Бөлім', [['ubt', 'ҰБТ'], ['critical', 'Сыни ойлау'], ['bjb', 'БЖБ'], ['tjb', 'ТЖБ'], ['olympiad', 'Олимпиада'], ['chrono', 'Хронология']]),
       sel('mode', 'Режим', Object.entries(MODE_LABEL)),
+      sel('status', 'Күйі', [['pending', '⏳ Бағалау керек'], ['done', 'Бағаланған']]),
       h('label', { class: 'field-inline grow' }, 'Оқушы', h('input', { type: 'search', placeholder: 'Аты-жөні бойынша іздеу', value: f.q, oninput: (e) => { f.q = e.target.value; draw(); } })),
       h('button', { class: 'btn btn-ghost', onclick: exportCsv }, '⬇ Excel (CSV)')),
     h('div', { class: 'table-caption' }, countEl),
@@ -66,7 +72,10 @@ function renderResults(root, { store, results, classes, params }) {
 
   function exportCsv() {
     const rows = [['Аты-жөні', 'Сынып', 'Пән', 'Бөлім', 'Тест', 'Режим', 'Ұпай', 'Максимум', '%', 'Уақыт', 'Күні']];
-    for (const r of filtered()) rows.push([r.name, r.className, SUBJECTS[r.subject] || '', testKindLabel(r), r.title, MODE_LABEL[r.mode] || '', r.score, r.max, pct(r.score, r.max), fmtDuration(r.durationSec), fmtDate(r.createdAt)]);
+    for (const r of filtered()) {
+      const wait = isPending(r);
+      rows.push([r.name, r.className, SUBJECTS[r.subject] || '', testKindLabel(r), r.title, MODE_LABEL[r.mode] || '', wait ? 'бағаланбаған' : r.score, r.max, wait ? '' : pct(r.score, r.max), fmtDuration(r.durationSec), fmtDate(r.createdAt)]);
+    }
     downloadCsv(`tarih-ordasy-natizheler-${new Date().toISOString().slice(0, 10)}.csv`, rows);
   }
 
@@ -79,13 +88,14 @@ function renderResults(root, { store, results, classes, params }) {
       h('thead', null, h('tr', null, ['Оқушы', 'Сынып', 'Тест', 'Бөлім', 'Ұпай', '%', 'Уақыт', 'Күні', ''].map((t) => h('th', null, t)))),
       h('tbody', null, list.map((r) => {
         const p = pct(r.score, r.max);
+        const wait = isPending(r);
         return h('tr', null,
           h('td', null, h('a', { href: `#/result/${r.id}` }, r.name || '—')),
           h('td', null, r.className || '—'),
           h('td', { class: 'td-title' }, r.title, h('div', { class: 'muted small' }, MODE_LABEL[r.mode] || '')),
           h('td', null, testKindLabel(r)),
-          h('td', null, `${r.score}/${r.max}`),
-          h('td', null, h('span', { class: `badge ${levelClass(p)}` }, p + '%')),
+          h('td', null, wait ? `—/${r.max}` : `${r.score}/${r.max}`),
+          h('td', null, wait ? h('a', { class: 'badge pending', href: `#/result/${r.id}` }, '⏳ бағалау') : h('span', { class: `badge ${levelClass(p)}` }, p + '%')),
           h('td', null, fmtDuration(r.durationSec)),
           h('td', { class: 'nowrap' }, fmtDate(r.createdAt)),
           h('td', null, h('button', {
@@ -105,7 +115,7 @@ function renderStudents(root, students, results) {
   for (const r of results) (byUid[r.uid] ||= []).push(r);
   const rows = students.map((u) => {
     const rs = byUid[u.uid] || [];
-    return { u, count: rs.length, avg: rs.length ? Math.round(rs.reduce((s, r) => s + pct(r.score, r.max), 0) / rs.length) : null, last: rs[0]?.createdAt };
+    return { u, count: rs.length, avg: avgPct(rs), last: rs[0]?.createdAt };
   }).sort((a, b) => a.u.className.localeCompare(b.u.className, 'kk', { numeric: true }) || a.u.name.localeCompare(b.u.name, 'kk'));
   if (!rows.length) { root.appendChild(h('p', { class: 'empty' }, 'Әзірге тіркелген оқушы жоқ.')); return; }
   root.appendChild(h('div', { class: 'table-wrap' }, h('table', { class: 'table' },

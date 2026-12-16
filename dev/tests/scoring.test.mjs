@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scoreQuestion, scoreTest, maxPoints } from '../../js/scoring.js';
+import { scoreQuestion, scoreTest, maxPoints, questionMax } from '../../js/scoring.js';
 
 const single = { type: 'single', q: 'x', options: ['a', 'b', 'c', 'd'], answer: 2 };
 const multi = { type: 'multi', q: 'x', options: ['a', 'b', 'c', 'd', 'e', 'f'], answer: [0, 3] };
@@ -44,4 +44,13 @@ test('scoreTest қосындысы', () => {
   assert.equal(r.score, 1 + 1 + 0 + 2);
   assert.equal(r.max, 6);
   assert.equal(r.details.length, 4);
+});
+
+test('эссе: автоматты 0 ұпай, максимум 10, мұғалім бағалауын күтеді', async () => {
+  const { needsGrading } = await import('../../js/scoring.js');
+  const e = { type: 'essay', max: 10, q: 'Эссе', criteria: [] };
+  assert.deepEqual(scoreQuestion(e, 'мәтін'), { points: 0, max: 10, correct: false, manual: true });
+  assert.equal(questionMax(e), 10);
+  assert.equal(needsGrading([e]), true);
+  assert.equal(needsGrading([{ type: 'single', options: [], answer: 0 }]), false);
 });

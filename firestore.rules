@@ -48,8 +48,20 @@ service cloud.firestore {
         && request.resource.data.score is number
         && request.resource.data.max is number
         && request.resource.data.score >= 0
-        && request.resource.data.score <= request.resource.data.max;
-      allow update: if false;
+        && request.resource.data.score <= request.resource.data.max
+        // эссе «бағалауды күтуде» күйінде ғана жіберіледі; бағалауды тек мұғалім қояды
+        && (!('status' in request.resource.data) || request.resource.data.status == 'pending')
+        && !('gradedBy' in request.resource.data)
+        && !('gradedAt' in request.resource.data);
+      // Мұғалім эссені бағалайды: тек ұпай, жауаптар талдауы және бағалау белгілері өзгереді
+      allow update: if isTeacher()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['items', 'score', 'percent', 'status', 'gradedBy', 'gradedAt'])
+        && request.resource.data.status == 'graded'
+        && request.resource.data.gradedBy == request.auth.uid
+        && request.resource.data.gradedAt == request.time
+        && request.resource.data.score is number
+        && request.resource.data.score >= 0
+        && request.resource.data.score <= resource.data.max;
       allow delete: if isTeacher();
     }
 

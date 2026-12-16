@@ -2,6 +2,8 @@ import { UBT_KZ } from './ubt-kz.js';
 import { UBT_WORLD } from './ubt-world.js';
 import { CRITICAL } from './critical.js';
 import { SCHOOL } from './school.js';
+import { OLYMPIAD, OLYMPIAD_AWAITING } from './olympiad.js';
+import { CHRONO_SETS as CHRONO } from './chronology.js';
 
 export const SUBJECTS = { kz: 'Қазақстан тарихы', world: 'Дүниежүзі тарихы' };
 export const KINDS = { bjb: 'БЖБ', tjb: 'ТЖБ' };
@@ -15,7 +17,10 @@ const withIds = (sets) => sets.map((s) => ({
 export const UBT_SETS = withIds([...UBT_KZ, ...UBT_WORLD]);
 export const CRITICAL_SETS = withIds(CRITICAL);
 export const SCHOOL_SETS = withIds(SCHOOL);
-export const ALL_SETS = [...UBT_SETS, ...CRITICAL_SETS, ...SCHOOL_SETS];
+export const OLYMPIAD_SETS = withIds(OLYMPIAD);
+export const OLYMPIAD_PENDING = OLYMPIAD_AWAITING; // жауап кілті әлі жоқ — тапсыруға ашылмайды
+export const CHRONO_SETS = withIds(CHRONO);
+export const ALL_SETS = [...UBT_SETS, ...CRITICAL_SETS, ...SCHOOL_SETS, ...OLYMPIAD_SETS, ...CHRONO_SETS];
 
 export const getSet = (id) => ALL_SETS.find((s) => s.id === id);
 export const schoolSetId = (subject, grade, term, kind) => `${subject}-${grade}-${term}-${kind}`;

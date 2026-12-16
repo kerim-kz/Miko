@@ -57,6 +57,16 @@ await p1.waitForSelector('text=ТЖБ — тоқсан бойынша жиынт
 assert.equal(await p1.locator('.pill-bjb').count(), 0, 'тек ТЖБ көрсетілуі керек');
 assert.ok(await p1.locator('#sidebar a.active[href="#/school/world/tjb"]').count());
 await shot(p1, '01b-sidebar');
+assert.ok(await p1.locator('#sidebar a[href="#/olympiad"]').count() && await p1.locator('#sidebar a[href="#/chronology"]').count(), 'мәзірде олимпиада мен 100 дата');
+// Хронология: 100 дата, іздеу
+await p1.click('#sidebar a[href="#/chronology"]');
+await p1.waitForSelector('.timeline');
+assert.equal(await p1.locator('.timeline li').count(), 100);
+await p1.fill('input.search', 'Абылай');
+assert.equal(await p1.locator('.timeline li').count(), 1);
+assert.match(await p1.textContent('.timeline'), /1771–1781/);
+await p1.fill('input.search', '');
+await shot(p1, '10-chronology');
 await p1.click('#sidebar a[href="#/ubt/kz"]');
 await p1.waitForSelector('.subject-card');
 assert.equal(await p1.locator('.subject-card').count(), 1, 'тек Қазақстан тарихы');
@@ -118,10 +128,45 @@ assert.match(await p1.textContent('.score'), /4\s*\/\s*13/); // order 1 + match 
 await p1.check('.switch input');
 assert.ok((await p1.locator('.review-item').count()) < 10);
 
+// ── 5б. Олимпиада: 10-сынып тесті (жаттығу), 11-сынып жабық
+await go(p1, '#/olympiad');
+await p1.waitForSelector('.olymp-card');
+assert.equal(await p1.locator('.olymp-card').count(), 3);
+assert.equal(await p1.locator('.olymp-card.is-locked').count(), 1, '11-сынып кілт келгенше жабық');
+await shot(p1, '11-olympiad');
+await go(p1, '#/test/olymp-kz-10-r2/practice');
+await p1.waitForSelector('.q-card');
+assert.equal(await p1.locator('.option').count(), 5, 'бес нұсқа');
+await p1.locator('.option').nth(0).click(); await p1.click('text=Тексеру');   // Геродот — A
+await p1.waitForSelector('.feedback.ok');
+await go(p1, '#/test/olymp-kz-11-r2/practice');
+await p1.waitForSelector('text=Бет табылмады');
+
+// ── 5в. Олимпиада эссесі: жазу → бетті жаңарту → тапсыру → «күтуде»
+await go(p1, '#/test/olymp-kz-9-r1/practice'); // эссе әрқашан бір режимде (таймермен)
+await p1.waitForSelector('.essay-input');
+assert.ok(await p1.isVisible('.timer'));
+assert.match(await p1.textContent('.q-card'), /1964–1985/);
+await p1.fill('.essay-input', 'Экстенсивті модель: тың игеру жалғасты, өнеркәсіп шикізатқа бағытталды.\nМенің ойымша, бұл дағдарысқа әкелді.');
+await p1.reload(); await p1.waitForSelector('.essay-input');
+assert.match(await p1.inputValue('.essay-input'), /Менің ойымша/, 'эссе мәтіні сақталды');
+assert.match(await p1.textContent('.essay-meta'), /^13 сөз/);
+await p1.click('text=Келесі →');
+await p1.fill('.essay-input', 'Әлеуметтік-саяси өмір: Қонаев басшылығы, номенклатура.');
+await shot(p1, '12-essay');
+await p1.click('.runner-meta .btn-primary');
+assert.match(await p1.textContent('.modal p'), /3 сұраққа жауап берілмеген/);
+await confirmModal(p1);
+await p1.waitForSelector('.result-hero');
+assert.match(await p1.textContent('.score'), /—\s*\/\s*50/);
+assert.equal(await p1.locator('.ring-wait').count(), 1);
+assert.match(await p1.textContent('.review'), /бағалануда/);
+
 // ── 6. Оқушы кабинеті
 await go(p1, '#/cabinet');
 await p1.waitForSelector('.table');
-assert.equal(await p1.locator('.table tbody tr').count(), 2);
+assert.equal(await p1.locator('.table tbody tr').count(), 3);
+assert.match(await p1.textContent('.table'), /бағалануда/);
 await shot(p1, '05-student-cabinet');
 await p1.click('text=Шығу');
 await p1.waitForSelector('.hero');
@@ -135,13 +180,31 @@ assert.match(await p2.textContent('.alert-error'), /код/i);
 await register(p2, { role: 'teacher', name: 'Серікқызы Гүлнар', login: 'gulnar', code: fb ? 'MEKTEP-2026' : 'DEMO' });
 await p2.waitForSelector('text=Мұғалім кабинеті');
 await p2.waitForSelector('.table');
-assert.equal(await p2.locator('.table tbody tr').count(), 2, 'мұғалім оқушының 2 нәтижесін көреді');
+assert.equal(await p2.locator('.table tbody tr').count(), 3, 'мұғалім оқушының 3 нәтижесін көреді');
+assert.ok(await p2.isVisible('.stat-warn'), 'бағалауды күтетін жұмыс белгісі');
 assert.match(await p2.textContent('.table'), /Нұрланов Асқар/);
 await shot(p2, '06-teacher-results');
 // нәтиже талдауы
 await p2.locator('.table tbody tr a').first().click();
 await p2.waitForSelector('.result-hero');
 assert.match(await p2.textContent('.result-hero .eyebrow'), /Нұрланов Асқар/);
+// эссені бағалау
+await go(p2, '#/cabinet/results');
+await p2.click('.stat-warn');
+await p2.waitForFunction(() => document.querySelectorAll('.table tbody tr').length === 1, null, { timeout: 5000 }); // тек бағалауды күтетіндер
+await p2.click('a.badge.pending');
+await p2.waitForSelector('.grade-box');
+assert.equal(await p2.locator('.grade-box').count(), 5);
+await p2.click('.grade-bar .btn');                      // бәрі толмаған → қате
+await p2.waitForSelector('.toast-error');
+const marksPlan = [[3, 2, 3], [2, 2, 1], [0, 0, 0], [0, 0, 0], [0, 0, 0]]; // = 8 + 5 = 13
+for (const [i, ms] of marksPlan.entries()) for (const [k, v] of ms.entries()) await p2.locator('.grade-box').nth(i).locator('select').nth(k).selectOption(String(v));
+await p2.locator('.grade-box textarea').first().fill('Дәлелдер жақсы, тарихшылардың пікірін көбірек келтіріңіз.');
+assert.match(await p2.textContent('.grade-bar'), /13 \/ 50/);
+await shot(p2, '13-teacher-grading');
+await p2.click('.grade-bar .btn');
+await p2.waitForSelector('.ring:not(.ring-wait)');
+assert.match(await p2.textContent('.score'), /13\s*\/\s*50/);
 // оқушылар
 await go(p2, '#/cabinet/students');
 await p2.waitForSelector('.table');
@@ -182,6 +245,16 @@ assert.match(await p3.textContent('.q-text'), /<img src=x/);
 assert.equal(await p3.evaluate(() => window.__xss), undefined);
 await p3.locator('.option').nth(1).click(); await p3.click('text=Тексеру');
 await p3.waitForSelector('.feedback.ok');
+// Оқушы бағаланған эссені көреді
+await go(p3, '#/cabinet');
+await p3.waitForSelector('.table');
+assert.doesNotMatch(await p3.textContent('.table'), /бағалануда/);
+await p3.locator('.table a', { hasText: 'Олимпиада, 1-тур' }).click();
+await p3.waitForSelector('.marks');
+assert.match(await p3.textContent('.score'), /13\s*\/\s*50/);
+assert.match(await p3.textContent('.review'), /Мұғалім пікірі: Дәлелдер жақсы/);
+assert.equal(await p3.locator('.grade-box').count(), 0, 'оқушы бағалай алмайды');
+await shot(p3, '14-student-graded');
 // Оқушы мұғалім кабинетіне кіре алмайды
 await go(p3, '#/cabinet/results');
 assert.ok(await p3.isVisible('text=Нәтижелер тарихы'), 'оқушыға өз кабинеті көрсетілуі керек');
