@@ -54,3 +54,26 @@ test('эссе: автоматты 0 ұпай, максимум 10, мұғалі
   assert.equal(needsGrading([e]), true);
   assert.equal(needsGrading([{ type: 'single', options: [], answer: 0 }]), false);
 });
+
+test('әдіс кестесі: мұғалім бағалайды, жауап мәтінге және құрылымға айналады', async () => {
+  const { needsGrading } = await import('../../js/scoring.js');
+  const { answerText, tableRecord, emptyTable } = await import('../../js/runner.js');
+  const t = { type: 'table', max: 10, q: 'SWOT', method: 'SWOT', columns: ['Күшті', 'Әлсіз'], rows: 2, rowLabels: null, pre: ['Тақырып'], post: [], reflect: 'Қорытынды?', criteria: [] };
+  assert.deepEqual(scoreQuestion(t, null), { points: 0, max: 10, correct: false, manual: true });
+  assert.equal(needsGrading([t]), true);
+  const a = emptyTable(t);
+  assert.deepEqual(a, { pre: [''], cells: [['', ''], ['', '']], post: [], reflect: '' });
+  assert.match(answerText(t, a), /жауап берілмеген/);
+  a.cells[1][0] = ' бірлік '; a.reflect = 'Дерек жеткілікті';
+  const txt = answerText(t, a);
+  assert.match(txt, /2\) Күшті: бірлік; Әлсіз: —/);
+  assert.match(txt, /Қорытынды: Дерек жеткілікті/);
+  const rec = tableRecord(t, a);
+  assert.deepEqual(rec.rows[1], { label: '2', cells: ['бірлік', ''] });
+  assert.equal(rec.reflect.text, 'Дерек жеткілікті');
+  // Firestore ішкі массивті сақтамайды: жолдар объект болуы керек
+  assert.ok(rec.rows.every((r) => !Array.isArray(r)));
+  const labeled = { ...t, columns: ['Өлшем', 'Хан', 'Би'], rowLabels: ['Билігі', 'Міндеті'], rows: 0 };
+  assert.deepEqual(emptyTable(labeled).cells, [['', ''], ['', '']]);
+  assert.equal(tableRecord(labeled, emptyTable(labeled)).rows[0].label, 'Билігі');
+});

@@ -24,6 +24,9 @@ function append(el, children) {
   }
 }
 
+// null/false балаларды өткізіп жібереді (DOM append оларды «null» мәтіні ретінде шығарады)
+export const add = (el, ...kids) => { el.append(...kids.flat(Infinity).filter((k) => k != null && k !== false)); return el; };
+
 export function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
 
 export function toast(msg, kind = 'info') {

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ALL_SETS, UBT_SETS, CRITICAL_SETS, SCHOOL_SETS, OLYMPIAD_SETS, OLYMPIAD_PENDING, CHRONO_SETS, getSet } from '../../js/data/index.js';
+import { ALL_SETS, UBT_SETS, CRITICAL_SETS, SCHOOL_SETS, OLYMPIAD_SETS, OLYMPIAD_PENDING, CHRONO_SETS, METHOD_SETS, getSet } from '../../js/data/index.js';
+import { GROUPS, levelFor } from '../../js/data/methods.js';
 import { CHRONOLOGY } from '../../js/data/chronology.js';
 import { maxPoints } from '../../js/scoring.js';
 
@@ -12,7 +13,7 @@ test('әр сұрақтың құрылымы дұрыс', () => {
     for (const [i, q] of set.questions.entries()) {
       const where = `${set.id} #${i + 1}`;
       assert.ok(q.q && q.q.length > 5, where + ' мәтін');
-      if (q.type !== 'essay') assert.ok(q.explain && q.explain.length > 5, where + ' түсіндірме');
+      if (q.type !== 'essay' && q.type !== 'table') assert.ok(q.explain && q.explain.length > 5, where + ' түсіндірме');
       if (q.type === 'single') {
         const n = set.section === 'olympiad' ? 5 : 4;
         assert.equal(q.options.length, n, where);
@@ -21,6 +22,14 @@ test('әр сұрақтың құрылымы дұрыс', () => {
         assert.equal(q.max, 10, where);
         assert.equal(q.criteria.reduce((a, c) => a + c.max, 0), 10, where + ' критерийлер 3+3+4');
         assert.ok(q.topic, where);
+      } else if (q.type === 'table') {
+        assert.equal(q.max, 10, where);
+        assert.equal(q.criteria.reduce((a, c) => a + c.max, 0), 10, where + ' рубрика 10 ұпай');
+        assert.ok(q.columns.length >= 2, where);
+        if (q.rowLabels) assert.ok(q.rowLabels.length >= 2, where + ' жол атаулары');
+        else assert.ok(q.rows >= 2 && q.rows <= 10, where + ' жол саны');
+        assert.ok(q.reflect && q.method, where);
+        assert.ok([...q.pre, ...q.post].every((x) => typeof x === 'string' && x.length > 3), where);
       } else if (q.type === 'multi') {
         assert.equal(q.options.length, 6, where);
         assert.ok(q.answer.length >= 1 && q.answer.length <= 3, where);
@@ -40,9 +49,9 @@ test('әр сұрақтың құрылымы дұрыс', () => {
   }
 });
 
-test('ҰБТ Қазақстан тарихы (ҰТО 2026): 10 бір жауапты + 2 контекст × 5 = 20 ұпай', () => {
-  const kz = UBT_SETS.filter((s) => s.subject === 'kz' && !s.drill);
-  assert.equal(kz.length, 2);
+test('ҰБТ Қазақстан тарихы (ҰТО 2026): 5 нұсқа × (10 бір жауапты + 2 контекст × 5) = 20 ұпай', () => {
+  const kz = UBT_SETS.filter((s) => s.subject === 'kz');
+  assert.equal(kz.length, 5);
   for (const s of kz) {
     assert.equal(s.questions.length, 20);
     assert.equal(maxPoints(s.questions), 20);
@@ -55,17 +64,45 @@ test('ҰБТ Қазақстан тарихы (ҰТО 2026): 10 бір жауап
   }
 });
 
-test('ҰБТ Дүниежүзі тарихы (ҰТО 2026): 25 + 5 контекст + 5 көп жауапты + 5 сәйкестендіру = 50 ұпай', () => {
+test('ҰБТ Дүниежүзі тарихы (ҰТО 2026): 3 нұсқа × (25 + 5 контекст + 5 көп жауапты + 5 сәйкестендіру) = 50 ұпай', () => {
   const w = UBT_SETS.filter((s) => s.subject === 'world');
-  assert.equal(w.length, 1);
-  const qs = w[0].questions;
-  assert.equal(qs.length, 40);
-  assert.equal(qs.filter((q) => q.type === 'single' && !q.source).length, 25);
-  assert.equal(qs.filter((q) => q.source).length, 5);
-  assert.equal(qs.filter((q) => q.type === 'multi').length, 5);
-  assert.equal(qs.filter((q) => q.type === 'match').length, 5);
-  assert.equal(maxPoints(qs), 50);
-  assert.equal(w[0].minutes, 80);
+  assert.equal(w.length, 3);
+  for (const s of w) {
+    const qs = s.questions;
+    assert.equal(qs.length, 40, s.id);
+    assert.equal(qs.filter((q) => q.type === 'single' && !q.source).length, 25);
+    assert.equal(qs.filter((q) => q.source).length, 5);
+    assert.equal(new Set(qs.filter((q) => q.source).map((q) => q.source)).size, 1, 'бір контекст');
+    assert.equal(qs.filter((q) => q.type === 'multi').length, 5);
+    assert.equal(qs.filter((q) => q.type === 'match').length, 5);
+    assert.equal(maxPoints(qs), 50);
+    assert.equal(s.minutes, 80);
+  }
+});
+
+test('ҰБТ: нұсқалар арасында сұрақ қайталанбайды, дұрыс жауап бір әріпте шоғырланбайды', () => {
+  const all = UBT_SETS.flatMap((s) => s.questions.map((q) => q.q + '|' + (q.source || '').slice(0, 40)));
+  assert.equal(new Set(all).size, all.length, 'қайталанған сұрақ бар');
+  for (const s of UBT_SETS) {
+    const singles = s.questions.filter((q) => q.type === 'single');
+    const counts = [0, 0, 0, 0];
+    singles.forEach((q) => counts[q.answer]++);
+    assert.ok(Math.max(...counts) <= singles.length * 0.5, `${s.id}: ${counts}`);
+    assert.ok(counts.filter(Boolean).length >= 3, `${s.id}: ${counts}`);
+  }
+});
+
+test('ойлау әдістері: 30 тапсырма, 20 сыни + 10 шығармашылық', () => {
+  assert.equal(METHOD_SETS.length, 30);
+  assert.deepEqual(METHOD_SETS.map((s) => s.n), Array.from({ length: 30 }, (_, i) => i + 1));
+  assert.equal(METHOD_SETS.filter((s) => s.kind === 'critical').length, 20);
+  assert.equal(METHOD_SETS.filter((s) => s.kind === 'creative').length, 10);
+  for (const g of GROUPS) assert.equal(METHOD_SETS.filter((s) => s.group === g.id).length, 5, g.id);
+  for (const s of METHOD_SETS) { assert.equal(s.questions.length, 1); assert.equal(maxPoints(s.questions), 10); assert.equal(s.section, 'methods'); }
+  assert.equal(levelFor('9 Ә').title, '7–9-сыныптар');
+  assert.equal(levelFor('11А').title, '10–11-сыныптар');
+  assert.equal(levelFor('5 Б').title, '5–6-сыныптар');
+  assert.equal(levelFor(''), null);
 });
 
 test('сыни ойлау: 2 жиынтық × 10', () => {
@@ -100,15 +137,16 @@ test('олимпиада: 10-сынып кілті PDF-тегі ресми кі�
   assert.equal(maxPoints(s.questions), 40);
 });
 
-test('олимпиада: 9-сынып эссесі 5 × 10 = 50 ұпай; 11-сынып кілт келгенше жабық', () => {
+test('олимпиада: 9-сынып эссесі 5 × 10 = 50 ұпай; 9-сынып 2-тур және 11-сынып кілт келгенше жабық', () => {
   const e = getSet('olymp-kz-9-r1');
   assert.equal(e.questions.length, 5);
   assert.equal(maxPoints(e.questions), 50);
   assert.ok(e.essay);
   assert.equal(getSet('olymp-kz-11-r2'), undefined, '11-сынып кілтсіз тапсыруға ашылмауы керек');
-  assert.deepEqual(OLYMPIAD_PENDING.map((s) => s.id), ['olymp-kz-11-r2']);
-  assert.equal(OLYMPIAD_PENDING[0].questions.length, 40);
-  for (const q of OLYMPIAD_PENDING[0].questions) assert.equal(q.options.length, 5);
+  assert.equal(getSet('olymp-kz-9-r2'), undefined);
+  assert.deepEqual(OLYMPIAD_PENDING.map((s) => s.id), ['olymp-kz-9-r2', 'olymp-kz-11-r2']);
+  assert.deepEqual(OLYMPIAD_PENDING.map((s) => s.questions.length), [30, 40]);
+  for (const s of OLYMPIAD_PENDING) for (const q of s.questions) { assert.equal(q.options.length, 5); assert.equal(new Set(q.options).size, 5); }
   assert.equal(OLYMPIAD_SETS.length, 2);
 });
 

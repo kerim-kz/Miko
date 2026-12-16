@@ -1,5 +1,6 @@
 import { h, clear, toast, confirmDialog, fmtDuration } from './ui.js';
-import { scoreQuestion, scoreTest, questionMax, needsGrading } from './scoring.js';
+import { scoreQuestion, scoreTest, questionMax, needsGrading, isManual } from './scoring.js';
+import { MAX_ROWS, STEPS, levelFor } from './data/methods.js';
 
 const TYPE_HINT = {
   single: 'Бір дұрыс жауапты таңдаңыз',
@@ -7,7 +8,31 @@ const TYPE_HINT = {
   order: 'Оқиғаларды ретімен басыңыз: алдымен ең ертесін',
   match: 'Сол жақтағы әр элементке сәйкес жауапты таңдаңыз (2 ұпай: бір қате — 1 ұпай)',
   essay: 'Тарихи шығарма (эссе) түрінде жазыңыз: ресми тарихнама тұжырымдарымен қатар өз ұстанымыңызды дәлелдеңіз. Жұмысты мұғалім төмендегі критерийлер бойынша бағалайды.',
+  table: 'Жауап кестесін толтырып, соңындағы қорытынды сұраққа жауап беріңіз. Жұмысты мұғалім төмендегі критерийлер бойынша бағалайды.',
 };
+const CELL_LIMIT = 1500;
+const FIELD_LIMIT = 4000;
+
+// Кесте тапсырмасының бос жауабы: {pre:[], cells:[[]], post:[], reflect:''}
+const rowCount = (q) => (q.rowLabels ? q.rowLabels.length : q.rows || 3);
+const dataCols = (q) => (q.rowLabels ? q.columns.slice(1) : q.columns);
+export function emptyTable(q) {
+  return { pre: q.pre.map(() => ''), cells: Array.from({ length: rowCount(q) }, () => dataCols(q).map(() => '')), post: q.post.map(() => ''), reflect: '' };
+}
+const filled = (t) => typeof t === 'string' && t.trim().length > 0;
+// Жауапты мұғалімге сақтайтын құрылым (Firestore ішкі массивті қабылдамайды, сондықтан жолдар — объект)
+export function tableRecord(q, a) {
+  const t = a && Array.isArray(a.cells) ? a : emptyTable(q);
+  const cols = dataCols(q);
+  return {
+    method: q.method || '',
+    columns: q.columns,
+    pre: q.pre.map((label, i) => ({ label, text: (t.pre[i] || '').trim() })),
+    rows: t.cells.map((r, i) => ({ label: q.rowLabels ? q.rowLabels[i] : String(i + 1), cells: cols.map((_, k) => (r[k] || '').trim()) })),
+    post: q.post.map((label, i) => ({ label, text: (t.post[i] || '').trim() })),
+    reflect: { label: q.reflect, text: (t.reflect || '').trim() },
+  };
+}
 const ESSAY_LIMIT = 12000;
 const wordCount = (t) => (t || '').trim().split(/\s+/).filter(Boolean).length;
 
@@ -19,16 +44,28 @@ export function answerText(q, given) {
   if (q.type === 'order') return Array.isArray(given) && given.length ? given.map((i) => q.items[i]).join(' → ') : none;
   if (q.type === 'match') return Array.isArray(given) && given.some((v) => v != null) ? q.left.map((l, i) => `${l} — ${given[i] != null ? q.right[given[i]] : '?'}`).join('; ') : none;
   if (q.type === 'essay') return typeof given === 'string' && given.trim() ? given.trim() : none;
+  if (q.type === 'table') {
+    if (!isAnswered(q, given)) return none;
+    const r = tableRecord(q, given);
+    const cols = dataCols(q);
+    const lines = [];
+    r.pre.forEach((f) => f.text && lines.push(`${f.label}: ${f.text}`));
+    r.rows.forEach((row) => { if (row.cells.some(Boolean)) lines.push(`${row.label}) ` + cols.map((c, k) => `${c}: ${row.cells[k] || '—'}`).join('; ')); });
+    r.post.forEach((f) => f.text && lines.push(`${f.label}: ${f.text}`));
+    if (r.reflect.text) lines.push(`Қорытынды: ${r.reflect.text}`);
+    return lines.join('\n');
+  }
   return none;
 }
 
-const isAnswered = (q, a) => {
+function isAnswered(q, a) {
   if (a == null) return false;
   if (q.type === 'single') return Number.isInteger(a);
   if (q.type === 'essay') return typeof a === 'string' && a.trim().length > 0;
+  if (q.type === 'table') return Array.isArray(a.cells) && (a.cells.some((r) => r.some(filled)) || a.pre.some(filled) || a.post.some(filled) || filled(a.reflect));
   if (q.type === 'match') return Array.isArray(a) && a.every((v) => v != null);
   return Array.isArray(a) && a.length > 0;
-};
+}
 
 /**
  * Тест жүргізу.
@@ -115,7 +152,7 @@ export function runTest(root, { set, mode, user, onSubmit }) {
     }
     cardEl.appendChild(h('div', { class: 'q-nav' },
       h('button', { class: 'btn btn-ghost', disabled: i === 0, onclick: () => go(i - 1) }, '← Алдыңғы'),
-      !exam && !locked && q.type !== 'essay' ? h('button', { class: 'btn btn-gold', disabled: !isAnswered(q, a), onclick: () => { st.checked[i] = true; persist(); renderGrid(); renderCard(); } }, 'Тексеру') : null,
+      !exam && !locked && !isManual(q) ? h('button', { class: 'btn btn-gold', disabled: !isAnswered(q, a), onclick: () => { st.checked[i] = true; persist(); renderGrid(); renderCard(); } }, 'Тексеру') : null,
       i < qs.length - 1
         ? h('button', { class: 'btn btn-primary', onclick: () => go(i + 1) }, 'Келесі →')
         : h('button', { class: 'btn btn-primary', onclick: () => finish(false) }, 'Аяқтау')));
@@ -177,7 +214,41 @@ export function runTest(root, { set, mode, user, onSubmit }) {
         h('div', { class: 'criteria' }, h('b', null, 'Бағалау критерийлері'),
           h('ol', null, (q.criteria || []).map((c) => h('li', null, c.t, h('span', { class: 'badge' }, `${c.max} ұпай`))))));
     }
+    if (q.type === 'table') return renderTable(q, a);
     return h('p', null, 'Белгісіз сұрақ түрі');
+  }
+
+  // Сыни ойлау әдісі: өрістер + жауап кестесі + қорытынды. Әр енгізу карточканы қайта салмайды (курсор сақталады).
+  function renderTable(q, a) {
+    const t = a && Array.isArray(a.cells) ? a : emptyTable(q);
+    const save = () => { st.answers[st.index] = t; persist(); renderGrid(); };
+    const area = (value, label, rows, limit, on) => {
+      const el = h('textarea', { rows, maxlength: limit, 'aria-label': label, oninput: (e) => { on(e.target.value); save(); } });
+      el.value = value || '';
+      return el;
+    };
+    const field = (label, value, on, big) => h('label', { class: 'field' }, h('span', null, label), area(value, label, big ? 6 : 2, FIELD_LIMIT, on));
+    const cols = dataCols(q);
+    const level = levelFor(user.className);
+    const head = q.rowLabels ? q.columns : ['№', ...q.columns];
+    return h('div', { class: 'method' },
+      level ? h('div', { class: 'alert alert-info small' }, h('b', null, `Сенің деңгейің (${level.title}): `), level.text) : null,
+      h('p', { class: 'muted small' }, 'Орындау реті: ', STEPS),
+      q.note ? h('p', { class: 'muted small' }, '⚠️ ', q.note) : null,
+      q.pre.map((label, i) => field(label, t.pre[i], (v) => { t.pre[i] = v; })),
+      h('div', { class: 'table-wrap' }, h('table', { class: 'table method-table' },
+        h('thead', null, h('tr', null, head.map((c) => h('th', null, c)), q.rowLabels ? null : h('th', null, ''))),
+        h('tbody', null, t.cells.map((r, i) => h('tr', null,
+          h('th', { scope: 'row', class: 'row-label' }, q.rowLabels ? q.rowLabels[i] : String(i + 1)),
+          cols.map((c, k) => h('td', null, area(r[k], `${q.rowLabels ? q.rowLabels[i] : i + 1}-жол, ${c}`, 3, CELL_LIMIT, (v) => { r[k] = v; }))),
+          q.rowLabels ? null : h('td', null, t.cells.length > 1 ? h('button', { type: 'button', class: 'icon-btn', title: 'Жолды өшіру', 'aria-label': `${i + 1}-жолды өшіру`, onclick: () => { t.cells.splice(i, 1); save(); renderCard(); } }, '✕') : null)))))),
+      !q.rowLabels && t.cells.length < MAX_ROWS
+        ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => { t.cells.push(cols.map(() => '')); save(); renderCard(); } }, '+ Жол қосу')
+        : null,
+      q.post.map((label, i) => field(label, t.post[i], (v) => { t.post[i] = v; }, /мәтін|сценарий/i.test(label))),
+      field(q.reflect, t.reflect, (v) => { t.reflect = v; }),
+      h('div', { class: 'criteria' }, h('b', null, 'Бағалау критерийлері'),
+        h('ol', null, (q.criteria || []).map((c) => h('li', null, c.t, h('span', { class: 'badge' }, `${c.max} ұпай`))))));
   }
 
   async function finish(auto) {
@@ -198,7 +269,8 @@ export function runTest(root, { set, mode, user, onSubmit }) {
       items: qs.map((q, i) => ({
         n: i + 1, type: q.type, q: q.q, source: q.source || '', given: answerText(q, st.answers[i]), correct: answerText(q, q.answer),
         points: details[i].points, max: details[i].max, explain: q.explain || '',
-        ...(q.type === 'essay' ? { topic: q.topic || '', criteria: (q.criteria || []).map((c) => ({ t: c.t, max: c.max })) } : {}),
+        ...(isManual(q) ? { topic: q.topic || '', criteria: (q.criteria || []).map((c) => ({ t: c.t, max: c.max })) } : {}),
+        ...(q.type === 'table' ? { table: tableRecord(q, st.answers[i]) } : {}),
       })),
     };
     try {

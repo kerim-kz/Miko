@@ -341,6 +341,37 @@ a.stat.stat-warn b { color: #8a5a00; }
 .t-date { color: var(--navy); font-family: var(--serif); }
 
 /* ── Responsive ── */
+
+/* ── Сынып коды ── */
+.code-input { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 1.15rem; letter-spacing: .18em; text-transform: uppercase; }
+.class-form .inline-form { display: flex; gap: 10px; flex-wrap: wrap; }
+.class-form .inline-form input { flex: 1 1 200px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+.class-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; margin-top: 16px; }
+.class-card { display: flex; flex-direction: column; gap: 8px; }
+.class-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.class-top h3 { margin: 0; }
+.class-code { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 1.9rem; font-weight: 700; letter-spacing: .22em; color: var(--navy-deep); background: #fffdf8; border: 2px dashed var(--gold); border-radius: 12px; padding: 8px 12px; text-align: center; user-select: all; }
+.class-card .set-actions { flex-wrap: wrap; align-items: center; }
+
+/* ── Ойлау әдістері ── */
+.section-title .pill { margin-left: 10px; vertical-align: middle; font-family: system-ui, sans-serif; }
+.method-card { display: flex; flex-direction: column; }
+.method-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.method-head h3 { margin: 0; }
+.method-num { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--navy); color: #fff; font-weight: 700; }
+.level-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 12px 0; }
+.level { background: #fffdf8; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.level p { margin: 4px 0 0; }
+.method .field { margin: 12px 0; }
+.method .field textarea, .method-table textarea { width: 100%; font: inherit; font-size: .95rem; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; resize: vertical; background: #fff; }
+.method-table { min-width: 640px; }
+.method-table th, .method-table td { vertical-align: top; }
+.method-table td { min-width: 150px; padding: 6px; }
+.method-table .row-label { font-weight: 600; color: var(--navy-deep); background: #faf7f0; min-width: 90px; white-space: normal; }
+.table-view .method-table td { white-space: pre-wrap; }
+.tv-field { background: #fffdf8; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 8px 0; white-space: pre-wrap; }
+.tv-reflect { border-color: var(--gold); }
+
 @media (max-width: 960px) {
   .features { grid-template-columns: repeat(2, 1fr); }
   .type-grid { grid-template-columns: repeat(2, 1fr); }
@@ -359,6 +390,8 @@ a.stat.stat-warn b { color: #8a5a00; }
   .user-name { display: none; }
 }
 @media (max-width: 640px) {
+  .level-grid { grid-template-columns: 1fr; }
+  .class-code { font-size: 1.5rem; }
   .grid-2, .grid-3, .term-grid, .features { grid-template-columns: 1fr; }
   .features { margin-top: -24px; }
   .hero { padding: 40px 0 56px; }

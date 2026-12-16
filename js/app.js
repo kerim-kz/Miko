@@ -1,9 +1,10 @@
 import { firebaseConfig } from './firebase-config.js';
-import { createStore, LOGIN_RE } from './store.js';
-import { h, clear, toast, fmtDate, fmtDuration, pct, levelClass } from './ui.js';
+import { createStore, LOGIN_RE, normalizeCode } from './store.js';
+import { h, add, clear, toast, fmtDate, fmtDuration, pct, levelClass } from './ui.js';
 import { runTest } from './runner.js';
 import { renderTeacher, describeSetId, testKindLabel, MODE_LABEL, isPending, avgPct } from './teacher.js';
-import { SUBJECTS, KINDS, GRADES, UBT_SETS, CRITICAL_SETS, OLYMPIAD_SETS, OLYMPIAD_PENDING, CHRONO_SETS, ALL_SETS, getSet, schoolSetId } from './data/index.js';
+import { SUBJECTS, KINDS, GRADES, UBT_SETS, CRITICAL_SETS, OLYMPIAD_SETS, OLYMPIAD_PENDING, CHRONO_SETS, METHOD_SETS, ALL_SETS, getSet, schoolSetId } from './data/index.js';
+import { GROUPS, LEVELS, STEPS, CRITICAL_RUBRIC, CREATIVE_RUBRIC } from './data/methods.js';
 import { CHRONOLOGY, ERAS } from './data/chronology.js';
 import { ESSAY_CRITERIA } from './data/olympiad.js';
 import { maxPoints } from './scoring.js';
@@ -57,22 +58,24 @@ function renderNav() {
     item(`#/critical/${k}`, '🧭', 'Сыни ойлау', true),
     k === 'kz' ? item('#/chronology', '📅', '100 дата', true) : null,
   ]);
-  clear(sidebar).append(...[
+  add(clear(sidebar), ...[
     item('#/', '🏠', 'Басты бет'),
     subject('kz'),
     subject('world'),
     h('div', { class: 'side-group' },
+      item('#/methods', '🧠', 'Ойлау әдістері'),
       item('#/olympiad', '🏆', 'Олимпиада'),
       item('#/trial', '⏱', 'Сынақ тест'),
       u && u.role === 'teacher'
         ? [h('div', { class: 'side-head plain' }, 'Мұғалім кабинеті'),
           item('#/cabinet/results', '📊', 'Нәтижелер', true),
-          item('#/cabinet/results?status=pending', '📝', 'Эссе бағалау', true),
+          item('#/cabinet/results?status=pending', '📝', 'Бағалау керек', true),
+          item('#/cabinet/classes', '🏫', 'Сыныптар', true),
           item('#/cabinet/students', '👥', 'Оқушылар', true),
           item('#/cabinet/questions', '✏️', 'Сұрақтар', true)]
         : u ? item('#/cabinet', '👤', 'Менің кабинетім') : item('#/login', '🔑', 'Кіру / Тіркелу')),
   ].filter(Boolean));
-  clear(userbox).append(u
+  add(clear(userbox), u
     ? h('div', { class: 'user-chip' },
       h('span', { class: 'avatar' }, (u.name || '?').trim()[0]),
       h('span', { class: 'user-name' }, u.name, h('small', null, u.role === 'teacher' ? 'мұғалім' : u.className)),
@@ -103,11 +106,15 @@ async function route() {
   const params = new URLSearchParams(qs || '');
   const parts = (path || '/').split('/').filter(Boolean);
   window.scrollTo(0, 0);
+  // Сынып коды міндетті: сыныпқа қосылмаған (ертеректе тіркелген) оқушы алдымен код енгізеді
+  if (state.user?.role === 'student' && !state.user.classId && parts[0] !== 'join') return joinPage(true);
   try {
     switch (parts[0]) {
       case undefined: return home();
       case 'login': return authPage('login');
-      case 'register': return authPage('register', params.get('role'));
+      case 'register': return authPage('register', params.get('role'), params.get('code'));
+      case 'join': return joinPage(false);
+      case 'methods': return methodsPage();
       case 'ubt': return ubtPage(SUBJECTS[parts[1]] ? parts[1] : null);
       case 'critical': return criticalPage(SUBJECTS[parts[1]] ? parts[1] : null);
       case 'school': return schoolPage(SUBJECTS[parts[1]] ? parts[1] : null, KINDS[parts[2]] ? parts[2] : null);
@@ -125,7 +132,7 @@ async function route() {
   }
 }
 
-const page = (...children) => clear(view).append(...children.flat().filter(Boolean));
+const page = (...children) => add(clear(view), ...children.flat().filter(Boolean));
 const notFound = () => page(h('section', { class: 'container narrow center' }, h('h1', null, 'Бет табылмады'), h('a', { href: '#/', class: 'btn btn-primary' }, 'Басты бетке')));
 
 // ───────── Басты бет ─────────
@@ -154,18 +161,19 @@ function home() {
         card('#/school', '📘', 'БЖБ / ТЖБ', '5–11 сыныптарға арналған бөлім және тоқсан бойынша жиынтық бағалау үлгілері.'),
         card('#/trial', '⏱', 'Сынақ тест', 'Таймермен, кеңессіз, нақты емтихан жағдайында. Нәтиже мұғалімге автоматты түрде жіберіледі.'),
         card('#/olympiad', '🏆', 'Олимпиада', 'Республикалық олимпиада тапсырмалары: 9-сынып эссесі (мұғалім бағалайды) және 10–11-сынып тесттері.'),
-        card('#/chronology', '📅', '100 дата', 'Қазақстан тарихының маңызды даталары кезең бойынша және оларды жаттауға арналған жаттығулар.')),
+        card('#/chronology', '📅', '100 дата', 'Қазақстан тарихының маңызды даталары кезең бойынша және оларды жаттауға арналған жаттығулар.'),
+        card('#/methods', '🧠', 'Ойлау әдістері', 'SWOT, ПОПС, Фишбоун, INSERT, SCAMPER және тағы басқа 30 әдіс: кестені толтырып, мұғалімге бағалауға жібер.')),
       h('div', { class: 'how card' },
         h('h2', null, 'Қалай жұмыс істейді?'),
         h('ol', { class: 'steps' },
-          h('li', null, h('b', null, 'Тіркел. '), 'Аты-жөнің мен сыныбыңды жаз. Мұғалімдер мектеп берген арнайы кодпен тіркеледі.'),
+          h('li', null, h('b', null, 'Тіркел. '), 'Мұғалім сынып ашып, оқушыларға сынып кодын береді. Оқушы аты-жөнін және сол кодты жазып тіркеледі.'),
           h('li', null, h('b', null, 'Жаттық. '), 'Жаттығу режимінде әр жауаптан кейін түсіндірме шығады: неге дұрыс, неге қате.'),
           h('li', null, h('b', null, 'Тексер. '), 'Сынақ тест — таймермен. Соңында қателерді талдайсың.'),
           h('li', null, h('b', null, 'Мұғалім көреді. '), 'Әр нәтиже мұғалім кабинетіне түседі: сынып, пән, бөлім бойынша сүзгі және Excel-ге жүктеу.')))));
 }
 
 // ───────── Тіркелу / кіру ─────────
-function authPage(kind, roleParam) {
+function authPage(kind, roleParam, codeParam) {
   if (state.user) {
     const back = sessionStorage.getItem('to_return');
     sessionStorage.removeItem('to_return');
@@ -178,13 +186,15 @@ function authPage(kind, roleParam) {
   const form = h('form', { class: 'card auth-card', onsubmit: submit, novalidate: true });
 
   function draw() {
-    clear(form).append(
+    add(clear(form), 
       h('h1', null, isReg ? 'Тіркелу' : 'Жүйеге кіру'),
       isReg ? h('div', { class: 'segmented', role: 'tablist' },
         [['student', '🎒 Оқушы'], ['teacher', '👩‍🏫 Мұғалім']].map(([r, t]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(role === r), class: role === r ? 'active' : '', onclick: () => { role = r; draw(); } }, t))) : null,
       errEl,
       isReg ? h('label', { class: 'field' }, h('span', null, 'Аты-жөні'), h('input', { name: 'name', autocomplete: 'name', placeholder: 'Мысалы: Нұрланов Асқар', required: true })) : null,
-      isReg && role === 'student' ? h('label', { class: 'field' }, h('span', null, 'Сынып'), h('input', { name: 'className', placeholder: 'Мысалы: 9 Ә', required: true, maxlength: 20 })) : null,
+      isReg && role === 'student' ? h('label', { class: 'field' }, h('span', null, 'Сынып коды'),
+        h('input', { name: 'classCode', class: 'code-input', placeholder: 'Мысалы: K7P3QX', required: true, maxlength: 8, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', value: normalizeCode(codeParam) }),
+        h('small', { class: 'muted' }, 'Кодты мұғаліміңізден алыңыз. Код бойынша сіз мұғаліміңіздің сыныбына қосыласыз.')) : null,
       h('label', { class: 'field' }, h('span', null, 'Логин'), h('input', { name: 'login', autocomplete: 'username', placeholder: 'мысалы: asqar.n', required: true, autocapitalize: 'none', spellcheck: 'false' }),
         isReg ? h('small', { class: 'muted' }, 'Тек кіші латын әріптері, цифрлар, нүкте немесе сызықша. Электронды пошта қажет емес.') : null),
       h('label', { class: 'field' }, h('span', null, 'Құпиясөз'), h('input', { name: 'password', type: 'password', autocomplete: isReg ? 'new-password' : 'current-password', required: true, minlength: 6 })),
@@ -213,6 +223,63 @@ function authPage(kind, roleParam) {
   function showErr(m) { errEl.textContent = m; errEl.hidden = false; }
   draw();
   page(h('section', { class: 'container auth' }, form));
+}
+
+// ───────── Сыныпқа қосылу (сынып коды) ─────────
+function joinPage(required) {
+  if (!requireLogin()) return;
+  if (state.user.role !== 'student') { location.hash = '#/cabinet/classes'; return; }
+  const errEl = h('div', { class: 'alert alert-error', hidden: true });
+  const input = h('input', { name: 'classCode', class: 'code-input', placeholder: 'Мысалы: K7P3QX', maxlength: 8, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true });
+  const btn = h('button', { class: 'btn btn-primary btn-block', type: 'submit' }, 'Сыныпқа қосылу');
+  async function submit(e) {
+    e.preventDefault();
+    errEl.hidden = true; btn.disabled = true;
+    try {
+      const p = await state.store.joinClass(input.value);
+      toast(`Сіз «${p.className}» сыныбына қосылдыңыз ✓`, 'success');
+      location.hash = '#/cabinet';
+      if (location.hash === '#/cabinet') route();
+    } catch (err) { errEl.textContent = err.message; errEl.hidden = false; btn.disabled = false; }
+  }
+  page(h('section', { class: 'container auth' }, h('form', { class: 'card auth-card', onsubmit: submit, novalidate: true },
+    h('h1', null, required ? 'Сынып кодын енгізіңіз' : 'Сыныпты ауыстыру'),
+    h('p', { class: 'muted' }, required
+      ? 'Енді әр оқушы мұғалімі ашқан сыныпқа код арқылы қосылады. Кодты мұғаліміңізден алыңыз. Қосылғаннан кейін бұрынғы нәтижелеріңіз де мұғаліміңізге көрінеді.'
+      : `Қазіргі сыныбыңыз: ${state.user.className || '—'}. Жаңа мұғалім берген кодты енгізсеңіз, нәтижелеріңіз сол мұғалімге көрінеді.`),
+    errEl,
+    h('label', { class: 'field' }, h('span', null, 'Сынып коды'), input),
+    btn,
+    required ? null : h('p', { class: 'center' }, h('a', { href: '#/cabinet' }, '← Кабинетке оралу')))));
+  input.focus();
+}
+
+// ───────── Сыни және шығармашылық ойлау әдістері ─────────
+function methodsPage() {
+  const card = (s) => {
+    const q = s.questions[0];
+    return h('div', { class: 'card method-card' },
+      h('div', { class: 'method-head' }, h('span', { class: 'method-num' }, s.n), h('h3', null, s.name)),
+      h('p', null, q.q),
+      h('p', { class: 'muted small' }, 'Жауап кестесі: ', (q.rowLabels ? q.columns.slice(1) : q.columns).join(' · ')),
+      h('div', { class: 'olymp-foot' },
+        h('span', { class: 'muted small' }, `${SUBJECTS[s.subject]} · 10 ұпай · мұғалім бағалайды`),
+        h('a', { class: 'btn btn-primary btn-sm', href: `#/test/${encodeURIComponent(s.id)}/practice` }, state.user?.role === 'teacher' ? 'Тапсырманы көру' : 'Орындау')));
+  };
+  const rubric = (title, rows) => h('details', { class: 'rubric' }, h('summary', null, title),
+    h('table', { class: 'table' }, h('tbody', null, rows.map((c, i) => h('tr', null, h('td', null, `${i + 1}.`), h('td', null, c.t), h('td', { class: 'nowrap' }, h('b', null, `${c.max} ұпай`)))))));
+  page(h('section', { class: 'container' },
+    h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, '5–11-сыныптар · 30 тапсырма'), h('h1', null, 'Сыни және шығармашылық ойлау әдістері'))),
+    h('div', { class: 'card' },
+      h('p', null, 'Жинақ деректі тексеру, дәлел келтіру, салыстыру, қорытынды жасау және жаңа идея ұсыну дағдыларын дамытады. 1–20 — сыни ойлау, 21–30 — шығармашылық ойлау тапсырмалары. Оқушы жауап кестесін сайтта толтырады, мұғалім рубрика бойынша бағалап, пікір жазады.'),
+      h('p', { class: 'small' }, h('b', null, 'Орындау реті: '), STEPS),
+      h('div', { class: 'level-grid' }, LEVELS.map((l) => h('div', { class: 'level' }, h('b', null, l.title), h('p', { class: 'small muted' }, l.text)))),
+      rubric('Сыни ойлау тапсырмаларының бағалау критерийлері (10 ұпай)', CRITICAL_RUBRIC),
+      rubric('Шығармашылық тапсырмалардың бағалау критерийлері (10 ұпай)', CREATIVE_RUBRIC)),
+    GROUPS.map((g, i) => [
+      h('h2', { class: 'section-title' }, `${i + 1}. ${g.title}`, h('span', { class: `pill ${g.kind === 'creative' ? 'pill-tjb' : 'pill-bjb'}` }, g.kind === 'creative' ? 'шығармашылық' : 'сыни ойлау')),
+      h('div', { class: 'grid-2' }, METHOD_SETS.filter((s) => s.group === g.id).map(card)),
+    ])));
 }
 
 // ───────── Тест тізімдері ─────────
@@ -333,6 +400,7 @@ function testPage(setId, mode) {
   const set = fullSet(setId);
   if (!set) return notFound();
   if (set.essay) mode = 'exam'; // эссені тек бір режимде жазады
+  if (set.methods) mode = 'practice'; // әдіс кестесі таймерсіз толтырылады
   state.dispose = runTest(view, {
     set, mode, user: state.user,
     onSubmit: async (draft) => {
@@ -428,14 +496,15 @@ async function resultPage(id) {
   const isTeacher = state.user.role === 'teacher';
   const wait = isPending(r);
   const items = r.items || [];
-  const hasEssay = items.some((it) => it.type === 'essay');
+  const manual = (it) => it.type === 'essay' || it.type === 'table';
+  const hasEssay = items.some(manual);
   const p = pct(r.score, r.max);
   // Мұғалімнің бағалау жобасы: әр эссе үшін критерий ұпайлары мен пікір
   // Жауап берілмеген эссеге бірден 0 қойылады — мұғалім тек жазылғанын бағалайды
   const blank = (it) => !it.given || it.given.startsWith('— (жауап');
-  const marks = items.map((it) => (it.type === 'essay' ? { m: (it.marks || (it.criteria || []).map(() => (blank(it) ? 0 : null))).slice(), comment: it.comment || '' } : null));
+  const marks = items.map((it) => (manual(it) ? { m: (it.marks || (it.criteria || []).map(() => (blank(it) ? 0 : null))).slice(), comment: it.comment || '' } : null));
   const totalEl = h('b');
-  const autoPoints = items.reduce((s, it) => s + (it.type === 'essay' ? 0 : it.points || 0), 0);
+  const autoPoints = items.reduce((s, it) => s + (manual(it) ? 0 : it.points || 0), 0);
   const draftScore = () => autoPoints + marks.reduce((s, g) => s + (g ? g.m.reduce((a, v) => a + (v || 0), 0) : 0), 0);
   const showTotal = () => { totalEl.textContent = `${draftScore()} / ${r.max}`; };
 
@@ -445,9 +514,9 @@ async function resultPage(id) {
     const g = marks[i];
     const graded = Array.isArray(it.marks);
     return h('div', { class: `review-item essay-item ${graded ? (it.points >= it.max * 0.6 ? 'ok' : it.points ? 'part' : 'bad') : 'wait'}` },
-      h('div', { class: 'review-top' }, h('span', { class: 'q-num' }, `${it.n}-сұрақ · эссе`), h('span', { class: `badge ${graded ? '' : 'pending'}` }, graded ? `${it.points}/${it.max}` : '⏳ бағалануда')),
+      h('div', { class: 'review-top' }, h('span', { class: 'q-num' }, it.type === 'table' ? `Әдіс: ${it.table?.method || ''}` : `${it.n}-сұрақ · эссе`), h('span', { class: `badge ${graded ? '' : 'pending'}` }, graded ? `${it.points}/${it.max}` : '⏳ бағалануда')),
       h('p', { class: 'q-text' }, it.q),
-      h('div', { class: 'essay-text' }, it.given),
+      it.type === 'table' && it.table ? tableView(it.table) : h('div', { class: 'essay-text' }, it.given),
       isTeacher
         ? h('div', { class: 'grade-box' },
           (it.criteria || []).map((c, k) => h('label', { class: 'grade-row' }, h('span', null, `${k + 1}. ${c.t}`),
@@ -461,7 +530,7 @@ async function resultPage(id) {
   const drawList = () => {
     clear(list);
     items.forEach((it, i) => {
-      if (it.type === 'essay') { list.appendChild(essayItem(it, i)); return; }
+      if (manual(it)) { list.appendChild(essayItem(it, i)); return; }
       if (onlyWrong && it.points === it.max) return;
       const st = it.points === it.max ? 'ok' : it.points ? 'part' : 'bad';
       list.appendChild(h('div', { class: `review-item ${st}` },
@@ -477,8 +546,8 @@ async function resultPage(id) {
   };
 
   async function saveGrades(btn) {
-    if (marks.some((g) => g && g.m.some((v) => v == null))) return toast('Барлық эссенің барлық критерийіне ұпай қойыңыз.', 'error');
-    const next = items.map((it, i) => (it.type === 'essay'
+    if (marks.some((g) => g && g.m.some((v) => v == null))) return toast('Барлық жұмыстың барлық критерийіне ұпай қойыңыз.', 'error');
+    const next = items.map((it, i) => (manual(it)
       ? { ...it, marks: marks[i].m, points: marks[i].m.reduce((a, v) => a + v, 0), comment: marks[i].comment.trim() }
       : it));
     const score = draftScore();
@@ -491,8 +560,8 @@ async function resultPage(id) {
   }
 
   const verdict = wait
-    ? (isTeacher ? 'Бұл жұмыс бағалауды күтуде. Төменде әр эссені критерийлер бойынша бағалап, «Бағалауды сақтау» батырмасын басыңыз.' : 'Жұмысыңыз мұғалімге жіберілді. Мұғалім критерийлер бойынша бағалағаннан кейін ұпайыңыз осы бетте көрінеді.')
-    : hasEssay ? 'Жұмыс бағаланды. Әр эссе бойынша критерий ұпайлары мен мұғалімнің пікірі төменде берілген.'
+    ? (isTeacher ? 'Бұл жұмыс бағалауды күтуде. Төменде жұмысты критерийлер бойынша бағалап, «Бағалауды сақтау» батырмасын басыңыз.' : 'Жұмысыңыз мұғалімге жіберілді. Мұғалім критерийлер бойынша бағалағаннан кейін ұпайыңыз осы бетте көрінеді.')
+    : hasEssay ? 'Жұмыс бағаланды. Критерий ұпайлары мен мұғалімнің пікірі төменде берілген.'
     : p >= 85 ? 'Өте жақсы! Білімің берік.' : p >= 60 ? 'Жақсы нәтиже. Қателерді талдап, қайталап көр.' : 'Тақырыпты қайталау керек. Төмендегі түсіндірмелерді мұқият оқы.';
   page(h('section', { class: 'container narrow' },
     h('a', { href: isTeacher ? '#/cabinet/results' : '#/cabinet', class: 'back' }, '← Кабинетке оралу'),
@@ -515,6 +584,20 @@ async function resultPage(id) {
   drawList(); showTotal();
 }
 
+// Оқушы толтырған әдіс кестесі (нәтиже бетінде)
+function tableView(t) {
+  const fields = (list) => list.filter((f) => f.text).map((f) => h('div', { class: 'tv-field' }, h('span', { class: 'muted small' }, f.label), h('div', null, f.text)));
+  const hasLabels = t.rows.some((r) => !/^\d+$/.test(r.label));
+  const head = hasLabels ? t.columns : ['№', ...t.columns];
+  return h('div', { class: 'table-view' },
+    fields(t.pre),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'table method-table' },
+      h('thead', null, h('tr', null, head.map((c) => h('th', null, c)))),
+      h('tbody', null, t.rows.map((r) => h('tr', null, h('th', { scope: 'row', class: 'row-label' }, r.label), r.cells.map((c) => h('td', null, c || h('span', { class: 'muted' }, '—')))))))),
+    fields(t.post),
+    t.reflect ? h('div', { class: 'tv-field tv-reflect' }, h('span', { class: 'muted small' }, t.reflect.label), h('div', null, t.reflect.text || '— (жауап берілмеген)')) : null);
+}
+
 // ───────── Кабинет ─────────
 async function cabinetPage(tab, params) {
   if (!requireLogin()) return;
@@ -531,7 +614,8 @@ async function cabinetPage(tab, params) {
   const bySubject = Object.keys(SUBJECTS).map((k) => [k, results.filter((r) => r.subject === k)]);
   page(h('section', { class: 'container' },
     h('div', { class: 'page-head' },
-      h('div', null, h('div', { class: 'eyebrow' }, `Оқушы · ${state.user.className}`), h('h1', null, state.user.name)),
+      h('div', null, h('div', { class: 'eyebrow' }, `Оқушы · ${state.user.className}`), h('h1', null, state.user.name),
+        h('a', { class: 'small', href: '#/join' }, 'Сыныпты ауыстыру (жаңа код)')),
       h('div', { class: 'stat-row' },
         h('div', { class: 'stat' }, h('b', null, results.length), h('span', null, 'тапсырылған тест')),
         h('div', { class: 'stat' }, h('b', null, avg(results) == null ? '—' : avg(results) + '%'), h('span', null, 'орташа нәтиже')),

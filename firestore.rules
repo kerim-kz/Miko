@@ -12,38 +12,79 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/secrets/teacher).data.code;
     }
     function validText(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
+    function classDoc(id) { return /databases/$(database)/documents/classes/$(id); }
+    // Оқушы профиліндегі сынып шынымен бар және көрсетілген мұғалімге тиесілі
+    function classOk(d) {
+      return d.classId is string && exists(classDoc(d.classId))
+        && get(classDoc(d.classId)).data.teacherUid == d.teacherUid
+        && validText(d.className, 1, 20);
+    }
+    // Нәтиже кімнің кабинетіне түседі: оқушыныкі — мұғаліміне, қалғандары — өзіне
+    function resultOwner() { return get(me()).data.get('teacherUid', request.auth.uid); }
+    // Ескі құжаттарда teacherUid жоқ: онда өрнек қате береді де, рұқсат берілмейді
+    function myTeacherOf(data) { return isTeacher() && data.teacherUid == request.auth.uid; }
 
     // Мұғалім коды сақталатын құжат: ешкім оқи да, өзгерте де алмайды (тек Firebase консолі арқылы)
     match /secrets/{id} {
       allow read, write: if false;
     }
 
+    // Мұғалімнің сыныптары. Құжат идентификаторы — сынып коды; кодты білетін оқушы ғана оны оқи алады (get),
+    // тізімді (list) тек өз сыныптары бойынша мұғалім алады.
+    match /classes/{code} {
+      allow get: if signedIn();
+      allow list: if isTeacher() && resource.data.teacherUid == request.auth.uid;
+      allow create: if isTeacher()
+        && code.matches('^[A-HJKMNP-Z2-9]{6}$')
+        && request.resource.data.keys().hasOnly(['name', 'teacherUid', 'teacherName', 'createdAt'])
+        && request.resource.data.teacherUid == request.auth.uid
+        && validText(request.resource.data.name, 1, 20)
+        && validText(request.resource.data.teacherName, 1, 80)
+        && request.resource.data.createdAt == request.time;
+      allow update: if isTeacher() && resource.data.teacherUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+        && validText(request.resource.data.name, 1, 20);
+      allow delete: if isTeacher() && resource.data.teacherUid == request.auth.uid;
+    }
+
     match /users/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isTeacher());
+      // Мұғалім тек өз сыныптарының оқушыларын көреді
+      allow read: if signedIn() && (request.auth.uid == uid || myTeacherOf(resource.data));
       allow create: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['name', 'login', 'role', 'className', 'createdAt', 'teacherCode'])
+        && request.resource.data.keys().hasOnly(['name', 'login', 'role', 'className', 'classId', 'teacherUid', 'createdAt', 'teacherCode'])
         && validText(request.resource.data.name, 3, 80)
         && validText(request.resource.data.login, 3, 30)
         && request.resource.data.createdAt == request.time
         && (
+          // оқушы тек бар сынып кодымен тіркеледі
           (request.resource.data.role == 'student'
-            && validText(request.resource.data.className, 1, 20)
+            && classOk(request.resource.data)
             && !('teacherCode' in request.resource.data))
           ||
           (request.resource.data.role == 'teacher'
-            && request.resource.data.teacherCode == teacherCode())
+            && request.resource.data.teacherCode == teacherCode()
+            && !('classId' in request.resource.data)
+            && !('teacherUid' in request.resource.data))
         );
-      // Тек аты-жөні мен сыныбын өзгертуге болады; рөл өзгермейді
+      // Мұғалім тек аты-жөнін өзгертеді; оқушы аты-жөнін және сыныбын (бар сынып коды арқылы) өзгертеді; рөл өзгермейді
       allow update: if signedIn() && request.auth.uid == uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'className'])
-        && validText(request.resource.data.name, 3, 80);
+        && validText(request.resource.data.name, 3, 80)
+        && (
+          (resource.data.role == 'teacher'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']))
+          ||
+          (resource.data.role == 'student'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'className', 'classId', 'teacherUid'])
+            && classOk(request.resource.data))
+        );
       allow delete: if false;
     }
 
     match /results/{id} {
-      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isTeacher());
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || myTeacherOf(resource.data));
       allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
+        && request.resource.data.teacherUid == resultOwner()
         && request.resource.data.createdAt == request.time
         && request.resource.data.score is number
         && request.resource.data.max is number
@@ -53,8 +94,8 @@ service cloud.firestore {
         && (!('status' in request.resource.data) || request.resource.data.status == 'pending')
         && !('gradedBy' in request.resource.data)
         && !('gradedAt' in request.resource.data);
-      // Мұғалім эссені бағалайды: тек ұпай, жауаптар талдауы және бағалау белгілері өзгереді
-      allow update: if isTeacher()
+      // Мұғалім өз оқушысының эссесін / кестесін бағалайды: тек ұпай, жауаптар талдауы және бағалау белгілері өзгереді
+      allow update: if myTeacherOf(resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['items', 'score', 'percent', 'status', 'gradedBy', 'gradedAt'])
         && request.resource.data.status == 'graded'
         && request.resource.data.gradedBy == request.auth.uid
@@ -62,7 +103,12 @@ service cloud.firestore {
         && request.resource.data.score is number
         && request.resource.data.score >= 0
         && request.resource.data.score <= resource.data.max;
-      allow delete: if isTeacher();
+      // Оқушы сыныпқа қосылғанда бұрынғы нәтижелерін жаңа мұғаліміне көрсетеді
+      allow update: if signedIn() && resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['teacherUid', 'classId', 'className'])
+        && request.resource.data.teacherUid == get(me()).data.teacherUid
+        && request.resource.data.classId == get(me()).data.classId;
+      allow delete: if myTeacherOf(resource.data);
     }
 
     match /questions/{id} {

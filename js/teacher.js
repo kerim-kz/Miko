@@ -1,7 +1,7 @@
-import { h, clear, toast, confirmDialog, fmtDate, fmtDuration, pct, levelClass, downloadCsv } from './ui.js';
+import { h, add, clear, toast, confirmDialog, fmtDate, fmtDuration, pct, levelClass, downloadCsv } from './ui.js';
 import { SUBJECTS, KINDS, GRADES, SCHOOL_SETS, schoolSetId } from './data/index.js';
 
-export const SECTION_LABEL = { ubt: 'ҰБТ', critical: 'Сыни ойлау', school: 'БЖБ/ТЖБ', olympiad: 'Олимпиада', chrono: 'Хронология' };
+export const SECTION_LABEL = { ubt: 'ҰБТ', critical: 'Сыни ойлау', school: 'БЖБ/ТЖБ', olympiad: 'Олимпиада', chrono: 'Хронология', methods: 'Ойлау әдістері' };
 // Эссесі бар жұмыс мұғалім бағалағанша «күтуде» тұрады — орташа көрсеткішке кірмейді
 export const isPending = (r) => r.status === 'pending';
 export const avgPct = (rs) => { const done = rs.filter((r) => !isPending(r)); return done.length ? Math.round(done.reduce((s, r) => s + pct(r.score, r.max), 0) / done.length) : null; };
@@ -9,12 +9,13 @@ export const MODE_LABEL = { exam: 'Сынақ', practice: 'Жаттығу' };
 
 export const testKindLabel = (r) => (r.section === 'school' ? (KINDS[r.kind] || 'БЖБ/ТЖБ') : SECTION_LABEL[r.section] || '—');
 
-// Мұғалім кабинеті: Нәтижелер | Оқушылар | Сұрақтар
+// Мұғалім кабинеті: Нәтижелер | Сыныптар | Оқушылар | Сұрақтар
+// Мұғалім тек өзі ашқан сыныптардың (сынып коды арқылы қосылған) оқушылары мен нәтижелерін көреді.
 export async function renderTeacher(root, { store, user, tab = 'results', params, onQuestionsChanged }) {
   clear(root).appendChild(h('div', { class: 'loading' }, 'Жүктелуде…'));
-  let users = [], results = [], questions = [];
+  let users = [], results = [], questions = [], classList = [];
   try {
-    [users, results, questions] = await Promise.all([store.allUsers(), store.allResults(), store.listQuestions()]);
+    [users, results, questions, classList] = await Promise.all([store.allUsers(), store.allResults(), store.listQuestions(), store.myClasses()]);
   } catch (e) {
     clear(root).appendChild(h('div', { class: 'alert alert-error' }, 'Деректерді жүктеу мүмкін болмады: ', e.message));
     return;
@@ -22,12 +23,13 @@ export async function renderTeacher(root, { store, user, tab = 'results', params
   const userById = Object.fromEntries(users.map((u) => [u.uid, u]));
   const students = users.filter((u) => u.role === 'student');
   // Аты-жөні мен сыныпты профильден аламыз (нәтижедегі көшірмеден емес)
-  results = results.map((r) => ({ ...r, name: userById[r.uid]?.name || r.name, className: userById[r.uid]?.className ?? r.className }));
-  const classes = [...new Set(students.map((u) => u.className).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'kk', { numeric: true }));
+  results = results.map((r) => ({ ...r, name: userById[r.uid]?.name || r.name, className: userById[r.uid]?.className ?? r.className, classId: userById[r.uid]?.classId ?? r.classId }));
+  const byName = (a, b) => a.name.localeCompare(b.name, 'kk', { numeric: true });
+  const classes = [...classList].sort(byName);
 
-  const tabs = [['results', 'Нәтижелер'], ['students', 'Оқушылар'], ['questions', 'Сұрақтар']];
+  const tabs = [['results', 'Нәтижелер'], ['classes', 'Сыныптар'], ['students', 'Оқушылар'], ['questions', 'Сұрақтар']];
   const body = h('div');
-  clear(root).append(
+  add(clear(root), 
     h('div', { class: 'page-head' },
       h('div', null, h('div', { class: 'eyebrow' }, 'Мұғалім кабинеті'), h('h1', null, user.name)),
       h('div', { class: 'stat-row' },
@@ -35,9 +37,13 @@ export async function renderTeacher(root, { store, user, tab = 'results', params
         stat(avgPct(results) == null ? '—' : avgPct(results) + '%', 'орташа нәтиже'),
         results.some(isPending) ? h('a', { class: 'stat stat-warn', href: '#/cabinet/results?status=pending' }, h('b', null, results.filter(isPending).length), h('span', null, 'бағалау керек')) : null)),
     h('nav', { class: 'tabs' }, tabs.map(([id, label]) => h('a', { href: `#/cabinet/${id}`, class: 'tab' + (tab === id ? ' active' : '') }, label))),
+    !classes.length && tab !== 'classes'
+      ? h('div', { class: 'alert alert-info' }, 'Сізде әлі сынып жоқ. ', h('a', { href: '#/cabinet/classes' }, 'Сынып ашып'), ', кодын оқушыларға беріңіз: оқушылар сол кодпен тіркеліп, нәтижелері осында түседі.')
+      : '',
     body);
 
-  if (tab === 'students') renderStudents(body, students, results);
+  if (tab === 'classes') renderClasses(body, { store, classes, students });
+  else if (tab === 'students') renderStudents(body, students, results);
   else if (tab === 'questions') renderQuestions(body, { store, questions, params, onChange: onQuestionsChanged });
   else renderResults(body, { store, results, classes, params });
 }
@@ -53,16 +59,16 @@ function renderResults(root, { store, results, classes, params }) {
   const countEl = h('span', { class: 'muted' });
 
   const filtered = () => results.filter((r) =>
-    (!f.cls || r.className === f.cls) && (!f.subject || r.subject === f.subject) &&
+    (!f.cls || r.classId === f.cls) && (!f.subject || r.subject === f.subject) &&
     (!f.section || (r.section === 'school' ? r.kind : r.section) === f.section) && (!f.mode || r.mode === f.mode) &&
     (!f.status || (f.status === 'pending') === isPending(r)) &&
     (!f.q || (r.name || '').toLowerCase().includes(f.q.toLowerCase())));
 
-  root.append(
+  add(root, 
     h('div', { class: 'filters' },
-      sel('cls', 'Сынып', classes.map((c) => [c, c])),
+      sel('cls', 'Сынып', classes.map((c) => [c.id, c.name])),
       sel('subject', 'Пән', Object.entries(SUBJECTS)),
-      sel('section', 'Бөлім', [['ubt', 'ҰБТ'], ['critical', 'Сыни ойлау'], ['bjb', 'БЖБ'], ['tjb', 'ТЖБ'], ['olympiad', 'Олимпиада'], ['chrono', 'Хронология']]),
+      sel('section', 'Бөлім', [['ubt', 'ҰБТ'], ['critical', 'Сыни ойлау'], ['bjb', 'БЖБ'], ['tjb', 'ТЖБ'], ['olympiad', 'Олимпиада'], ['chrono', 'Хронология'], ['methods', 'Ойлау әдістері']]),
       sel('mode', 'Режим', Object.entries(MODE_LABEL)),
       sel('status', 'Күйі', [['pending', '⏳ Бағалау керек'], ['done', 'Бағаланған']]),
       h('label', { class: 'field-inline grow' }, 'Оқушы', h('input', { type: 'search', placeholder: 'Аты-жөні бойынша іздеу', value: f.q, oninput: (e) => { f.q = e.target.value; draw(); } })),
@@ -110,6 +116,56 @@ function renderResults(root, { store, results, classes, params }) {
   draw();
 }
 
+// ───────── Сыныптар: ашу, код, оқушылар саны ─────────
+function renderClasses(root, { store, classes, students }) {
+  const listEl = h('div', { class: 'class-grid' });
+  const input = h('input', { name: 'className', placeholder: 'Мысалы: 9 Ә', maxlength: 20, required: true, 'aria-label': 'Сынып атауы' });
+  const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, '+ Сынып ашу');
+  const link = (c) => `${location.origin}${location.pathname}#/register?code=${c.id}`;
+  const copy = async (text, what) => {
+    try { await navigator.clipboard.writeText(text); toast(`${what} көшірілді ✓`, 'success'); } catch { toast(text); }
+  };
+  async function create(e) {
+    e.preventDefault();
+    btn.disabled = true;
+    try {
+      const c = await store.createClass(input.value);
+      classes.unshift(c); input.value = ''; draw();
+      toast(`«${c.name}» сыныбы ашылды. Коды: ${c.id}`, 'success');
+    } catch (err) { toast(err.message, 'error'); }
+    btn.disabled = false;
+  }
+  function draw() {
+    clear(listEl);
+    if (!classes.length) { listEl.appendChild(h('p', { class: 'empty' }, 'Әзірге сынып ашылмаған.')); return; }
+    for (const c of classes) {
+      const n = students.filter((u) => u.classId === c.id).length;
+      listEl.appendChild(h('div', { class: 'card class-card' },
+        h('div', { class: 'class-top' }, h('h3', null, c.name), h('span', { class: 'badge' }, `${n} оқушы`)),
+        h('div', { class: 'class-code', 'aria-label': 'Сынып коды' }, c.id),
+        h('p', { class: 'muted small' }, 'Оқушы тіркелгенде осы кодты жазады немесе төмендегі сілтеме арқылы тіркеледі.'),
+        h('div', { class: 'set-actions' },
+          h('button', { class: 'btn btn-ghost btn-sm', onclick: () => copy(c.id, 'Код') }, '📋 Кодты көшіру'),
+          h('button', { class: 'btn btn-ghost btn-sm', onclick: () => copy(link(c), 'Тіркелу сілтемесі') }, '🔗 Сілтемені көшіру'),
+          n ? h('a', { class: 'btn btn-ghost btn-sm', href: `#/cabinet/results?class=${c.id}` }, '📊 Нәтижелер') : null,
+          h('button', {
+            class: 'icon-btn', title: 'Сыныпты өшіру', 'aria-label': `${c.name} сыныбын өшіру`,
+            onclick: async () => {
+              if (!(await confirmDialog(`«${c.name}» сыныбын өшіресіз бе? Бұл кодпен жаңа оқушы тіркеле алмайды. Бұрын қосылған оқушылар мен олардың нәтижелері сізде сақталады.`, 'Өшіру'))) return;
+              try { await store.deleteClass(c.id); classes.splice(classes.indexOf(c), 1); draw(); toast('Сынып өшірілді'); } catch (err) { toast(err.message, 'error'); }
+            },
+          }, '🗑'))));
+    }
+  }
+  add(root, 
+    h('form', { class: 'card class-form', onsubmit: create },
+      h('h2', null, 'Жаңа сынып ашу'),
+      h('p', { class: 'muted small' }, 'Сынып ашылғанда 6 таңбалы код беріледі. Оқушылар тек осы кодпен тіркеледі, сондықтан олардың нәтижелері тек сізге көрінеді.'),
+      h('div', { class: 'inline-form' }, input, btn)),
+    listEl);
+  draw();
+}
+
 function renderStudents(root, students, results) {
   const byUid = {};
   for (const r of results) (byUid[r.uid] ||= []).push(r);
@@ -146,7 +202,7 @@ function renderQuestions(root, { store, questions, params, onChange }) {
   };
   const formEl = h('form', { class: 'card q-form', onsubmit: submit });
   const listEl = h('div');
-  root.append(h('div', { class: 'two-col' }, formEl, h('div', null, h('h2', null, 'Мұғалімдер қосқан сұрақтар'), listEl)));
+  add(root, h('div', { class: 'two-col' }, formEl, h('div', null, h('h2', null, 'Мұғалімдер қосқан сұрақтар'), listEl)));
 
   const setIdOf = () => (form.target === 'ubt' ? `ubt-extra-${form.subject}` : schoolSetId(form.subject, form.grade, form.term, form.kind));
 
@@ -156,7 +212,7 @@ function renderQuestions(root, { store, questions, params, onChange }) {
     if (!GRADES[form.subject].includes(form.grade)) form.grade = GRADES[form.subject][0];
     const field = (label, control) => h('label', { class: 'field' }, h('span', null, label), control);
     const select = (value, options, on) => h('select', { onchange: (e) => { on(e.target.value); drawForm(); } }, options.map(([v, t]) => h('option', { value: String(v), selected: String(value) === String(v) }, t)));
-    formEl.append(
+    add(formEl, 
       h('h2', null, 'Жаңа сұрақ қосу'),
       h('div', { class: 'grid-2' },
         field('Бөлім', select(form.target, [['school', 'БЖБ / ТЖБ'], ['ubt', 'ҰБТ қосымша жаттығу']], (v) => (form.target = v))),
