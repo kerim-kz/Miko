@@ -179,7 +179,7 @@ assert.ok((await p1.locator('.review-item').count()) < 10);
 await go(p1, '#/olympiad');
 await p1.waitForSelector('.olymp-card');
 assert.equal(await p1.locator('.olymp-card').count(), 4);
-assert.equal(await p1.locator('.olymp-card.is-locked').count(), 2, '9-сынып 2-тур мен 11-сынып кілт келгенше жабық');
+assert.equal(await p1.locator('.olymp-card.is-locked').count(), 1, '11-сынып кілт келгенше жабық');
 await shot(p1, '11-olympiad');
 await go(p1, '#/test/olymp-kz-10-r2/practice');
 await p1.waitForSelector('.q-card');
@@ -188,8 +188,10 @@ await p1.locator('.option').nth(0).click(); await p1.click('text=Тексеру'
 await p1.waitForSelector('.feedback.ok');
 await go(p1, '#/test/olymp-kz-11-r2/practice');
 await p1.waitForSelector('text=Бет табылмады');
-await go(p1, '#/test/olymp-kz-9-r2/practice');
-await p1.waitForSelector('text=Бет табылмады');
+await go(p1, '#/test/olymp-kz-9-r2/practice');                         // 9-сынып 2-тур: ресми кілт
+await p1.waitForSelector('.q-card');
+await p1.locator('.option').nth(3).click(); await p1.click('text=Тексеру');   // 1-сұрақ — D
+await p1.waitForSelector('.feedback.ok');
 
 // ── 5в. Олимпиада эссесі: жазу → бетті жаңарту → тапсыру → «күтуде»
 await go(p1, '#/test/olymp-kz-9-r1/practice'); // эссе әрқашан бір режимде (таймермен)

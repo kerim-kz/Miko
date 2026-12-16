@@ -137,17 +137,20 @@ test('олимпиада: 10-сынып кілті PDF-тегі ресми кі�
   assert.equal(maxPoints(s.questions), 40);
 });
 
-test('олимпиада: 9-сынып эссесі 5 × 10 = 50 ұпай; 9-сынып 2-тур және 11-сынып кілт келгенше жабық', () => {
+test('олимпиада: 9-сынып эссесі 5 × 10 = 50 ұпай; 9-сынып 2-тур ресми кілтпен ашық; 11-сынып кілт келгенше жабық', () => {
   const e = getSet('olymp-kz-9-r1');
   assert.equal(e.questions.length, 5);
   assert.equal(maxPoints(e.questions), 50);
   assert.ok(e.essay);
   assert.equal(getSet('olymp-kz-11-r2'), undefined, '11-сынып кілтсіз тапсыруға ашылмауы керек');
-  assert.equal(getSet('olymp-kz-9-r2'), undefined);
-  assert.deepEqual(OLYMPIAD_PENDING.map((s) => s.id), ['olymp-kz-9-r2', 'olymp-kz-11-r2']);
-  assert.deepEqual(OLYMPIAD_PENDING.map((s) => s.questions.length), [30, 40]);
+  const k9 = getSet('olymp-kz-9-r2');
+  assert.equal(k9.questions.length, 30);
+  assert.equal(k9.questions.map((q) => 'ABCDE'[q.answer]).join(''), 'DBABCDBDDAADCBDACCAACADCACAAAA', 'ресми кілт');
+  for (const q of k9.questions) { assert.equal(q.options.length, 5); assert.equal(new Set(q.options).size, 5); }
+  assert.deepEqual(OLYMPIAD_PENDING.map((s) => s.id), ['olymp-kz-11-r2']);
+  assert.deepEqual(OLYMPIAD_PENDING.map((s) => s.questions.length), [40]);
   for (const s of OLYMPIAD_PENDING) for (const q of s.questions) { assert.equal(q.options.length, 5); assert.equal(new Set(q.options).size, 5); }
-  assert.equal(OLYMPIAD_SETS.length, 2);
+  assert.equal(OLYMPIAD_SETS.length, 3);
 });
 
 test('хронология: 100 дата, кезеңдер толық, жаттығулар бір мағыналы', () => {
