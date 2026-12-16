@@ -13,19 +13,22 @@
     Демо режим: деректер тек осы браузерде сақталады. Барлық құрылғыдан жұмыс істеу үшін Firebase баптаңыз (SETUP.md). Мұғалім коды: <b>DEMO</b>
   </div>
   <header class="site-header">
-    <div class="container header-inner">
+    <div class="header-inner">
+      <button id="burger" class="burger" aria-label="Мәзірді ашу"><span></span></button>
       <a href="#/" class="logo" aria-label="Тарих Ордасы — басты бет">
         <svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19" fill="#12305a"/><path d="M20 7l4 9h9l-7 6 3 10-9-6-9 6 3-10-7-6h9z" fill="#d4a23a"/></svg>
         <span>Тарих <b>Ордасы</b></span>
       </a>
-      <input type="checkbox" id="menu-toggle" class="menu-toggle" aria-label="Мәзір">
-      <label for="menu-toggle" class="burger" aria-hidden="true"><span></span></label>
-      <nav id="nav" class="nav" onclick="document.getElementById('menu-toggle').checked=false"></nav>
+      <div id="userbox" class="userbox"></div>
     </div>
   </header>
-  <main id="view">
-    <div class="loading">Жүктелуде…</div>
-  </main>
+  <div class="layout">
+    <nav id="sidebar" class="sidebar" aria-label="Бөлімдер"></nav>
+    <div id="backdrop" class="backdrop"></div>
+    <main id="view">
+      <div class="loading">Жүктелуде…</div>
+    </main>
+  </div>
   <footer class="site-footer">
     <div class="container">«Тарих Ордасы» · Қазақстан тарихы және Дүниежүзі тарихы бойынша оқу платформасы</div>
   </footer>

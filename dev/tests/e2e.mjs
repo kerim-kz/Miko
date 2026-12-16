@@ -15,6 +15,7 @@ const browser = await chromium.launch();
 const errors = [];
 async function newPage(width = 1280, height = 900) {
   const ctx = await browser.newContext({ viewport: { width, height } });
+  if (!fb) await ctx.addInitScript(() => { window.__FIREBASE_CONFIG__ = {}; }); // демо режим
   if (fb) {
     await ctx.addInitScript(() => { window.__FIREBASE_CONFIG__ = { apiKey: 'demo-key', authDomain: 'demo-tarih.firebaseapp.com', projectId: 'demo-tarih', appId: 'demo', useEmulator: '127.0.0.1' }; });
     await ctx.route('https://www.gstatic.com/firebasejs/**', (route) => {
@@ -48,6 +49,17 @@ await go(p1, '');
 await p1.waitForSelector('.hero');
 assert.equal(await p1.locator('#demo-banner').isVisible(), !fb, 'демо баннер');
 await shot(p1, '01-home');
+
+// ── 1б. Бүйір мәзір
+assert.match(await p1.textContent('#sidebar'), /Қазақстан тарихы[\s\S]*ҰБТ[\s\S]*БЖБ[\s\S]*ТЖБ[\s\S]*Сыни ойлау[\s\S]*Дүниежүзі тарихы/);
+await p1.click('#sidebar a[href="#/school/world/tjb"]');
+await p1.waitForSelector('text=ТЖБ — тоқсан бойынша жиынтық бағалау');
+assert.equal(await p1.locator('.pill-bjb').count(), 0, 'тек ТЖБ көрсетілуі керек');
+assert.ok(await p1.locator('#sidebar a.active[href="#/school/world/tjb"]').count());
+await shot(p1, '01b-sidebar');
+await p1.click('#sidebar a[href="#/ubt/kz"]');
+await p1.waitForSelector('.subject-card');
+assert.equal(await p1.locator('.subject-card').count(), 1, 'тек Қазақстан тарихы');
 
 // ── 2. Логин валидациясы
 await register(p1, { name: 'Нұрланов Асқар', cls: '9 Ә', login: 'Асқар' });
@@ -178,7 +190,13 @@ assert.ok(await p3.isVisible('text=Нәтижелер тарихы'), 'оқуш�
 const m = await newPage(390, 844);
 await go(m, '');
 await m.waitForSelector('.hero');
-await shot(m, '09-mobile-home');
+await m.click('#burger');
+await m.waitForSelector('#sidebar a[href="#/ubt/world"]', { state: 'visible' });
+await m.waitForTimeout(350);
+await shot(m, '09-mobile-menu');
+await m.click('#sidebar a[href="#/ubt/world"]');
+await m.waitForSelector('.subject-card');
+assert.equal(await m.locator('body.menu-open').count(), 0, 'бөлім таңдалғанда мәзір жабылуы керек');
 await go(m, '#/test/ubt-world-1/practice');
 await m.waitForSelector('.login, .auth-card');
 

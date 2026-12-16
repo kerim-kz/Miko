@@ -1,4 +1,4 @@
-dev/node_modules/
+dev/node_modules
 dev/shots/
 dev/*.log
 dev/firebase.json
