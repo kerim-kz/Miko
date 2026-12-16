@@ -1,0 +1,62 @@
+rules_version = '2';
+// «Тарих Ордасы» — Firestore қауіпсіздік ережелері
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return /databases/$(database)/documents/users/$(request.auth.uid); }
+    function isTeacher() {
+      return signedIn() && exists(me()) && get(me()).data.role == 'teacher';
+    }
+    function teacherCode() {
+      return get(/databases/$(database)/documents/secrets/teacher).data.code;
+    }
+    function validText(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
+
+    // Мұғалім коды сақталатын құжат: ешкім оқи да, өзгерте де алмайды (тек Firebase консолі арқылы)
+    match /secrets/{id} {
+      allow read, write: if false;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isTeacher());
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'login', 'role', 'className', 'createdAt', 'teacherCode'])
+        && validText(request.resource.data.name, 3, 80)
+        && validText(request.resource.data.login, 3, 30)
+        && request.resource.data.createdAt == request.time
+        && (
+          (request.resource.data.role == 'student'
+            && validText(request.resource.data.className, 1, 20)
+            && !('teacherCode' in request.resource.data))
+          ||
+          (request.resource.data.role == 'teacher'
+            && request.resource.data.teacherCode == teacherCode())
+        );
+      // Тек аты-жөні мен сыныбын өзгертуге болады; рөл өзгермейді
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'className'])
+        && validText(request.resource.data.name, 3, 80);
+      allow delete: if false;
+    }
+
+    match /results/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isTeacher());
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.score is number
+        && request.resource.data.max is number
+        && request.resource.data.score >= 0
+        && request.resource.data.score <= request.resource.data.max;
+      allow update: if false;
+      allow delete: if isTeacher();
+    }
+
+    match /questions/{id} {
+      allow read: if signedIn();
+      allow create, update: if isTeacher() && request.resource.data.createdBy == request.auth.uid;
+      allow delete: if isTeacher();
+    }
+  }
+}

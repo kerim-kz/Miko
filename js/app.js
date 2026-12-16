@@ -1,0 +1,377 @@
+import { firebaseConfig } from './firebase-config.js';
+import { createStore, LOGIN_RE } from './store.js';
+import { h, clear, toast, fmtDate, fmtDuration, pct, levelClass } from './ui.js';
+import { runTest } from './runner.js';
+import { renderTeacher, describeSetId, testKindLabel, MODE_LABEL } from './teacher.js';
+import { SUBJECTS, KINDS, GRADES, UBT_SETS, CRITICAL_SETS, SCHOOL_SETS, ALL_SETS, getSet, schoolSetId } from './data/index.js';
+import { maxPoints } from './scoring.js';
+
+const view = document.getElementById('view');
+const nav = document.getElementById('nav');
+const state = { store: null, user: undefined, extra: [], dispose: null, schoolSubject: 'kz', schoolGrade: 9 };
+
+// ───────── Сұрақтарды біріктіру (бастапқы база + мұғалім қосқан) ─────────
+function normalizeExtra(q) {
+  const x = { id: 'x-' + q.id, type: q.type, q: q.q, options: q.options, answer: q.answer, explain: q.explain || 'Мұғалім қосқан сұрақ.' };
+  if (q.source) x.source = q.source;
+  return x;
+}
+function fullSet(setId) {
+  const extra = state.extra.filter((q) => q.setId === setId).map(normalizeExtra);
+  const base = getSet(setId);
+  if (base) return extra.length ? { ...base, questions: [...base.questions, ...extra] } : base;
+  if (!extra.length) return null;
+  const u = /^ubt-extra-(kz|world)$/.exec(setId);
+  if (u) return { id: setId, subject: u[1], section: 'ubt', title: describeSetId(setId), minutes: Math.max(10, extra.length * 2), questions: extra };
+  const s = /^(kz|world)-(\d+)-(\d)-(bjb|tjb)$/.exec(setId);
+  if (s) return { id: setId, subject: s[1], grade: +s[2], term: +s[3], kind: s[4], section: 'school', topic: 'Мұғалім қосқан тапсырмалар', title: `${s[2]}-сынып · ${s[3]}-тоқсан · ${KINDS[s[4]]}`, minutes: Math.max(10, extra.length * 2), questions: extra };
+  return null;
+}
+async function loadExtra() {
+  try { state.extra = state.user ? await state.store.listQuestions() : []; } catch { state.extra = []; }
+}
+
+// ───────── Навигация ─────────
+function renderNav() {
+  const u = state.user;
+  const route = location.hash.split('?')[0];
+  const link = (href, text) => h('a', { href, class: route.startsWith(href) && href !== '#/' || route === href ? 'active' : '' }, text);
+  clear(nav).append(...[
+    link('#/ubt', 'ҰБТ'),
+    link('#/critical', 'Сыни ойлау'),
+    link('#/school', 'БЖБ / ТЖБ'),
+    link('#/trial', 'Сынақ тест'),
+    u ? link('#/cabinet', u.role === 'teacher' ? 'Мұғалім кабинеті' : 'Менің кабинетім') : null,
+    u
+      ? h('div', { class: 'user-chip' },
+        h('span', { class: 'avatar' }, (u.name || '?').trim()[0]),
+        h('span', { class: 'user-name' }, u.name, h('small', null, u.role === 'teacher' ? 'мұғалім' : u.className)),
+        h('button', { class: 'btn btn-ghost btn-sm', onclick: logout }, 'Шығу'))
+      : h('a', { href: '#/login', class: 'btn btn-gold btn-sm' }, 'Кіру')].filter(Boolean));
+}
+
+async function logout() {
+  sessionStorage.removeItem('to_return');
+  history.replaceState(null, '', '#/'); // шыққаннан кейін басты бетке (onAuth → route)
+  await state.store.logout();
+}
+
+function requireLogin() {
+  if (state.user) return true;
+  sessionStorage.setItem('to_return', location.hash);
+  location.hash = '#/login';
+  toast('Тест тапсыру және нәтижені сақтау үшін жүйеге кіріңіз.');
+  return false;
+}
+
+async function route() {
+  if (state.dispose) { state.dispose(); state.dispose = null; }
+  if (state.user === undefined) return; // auth әлі анықталмады
+  renderNav();
+  const [path, qs] = location.hash.replace(/^#/, '').split('?');
+  const params = new URLSearchParams(qs || '');
+  const parts = (path || '/').split('/').filter(Boolean);
+  window.scrollTo(0, 0);
+  try {
+    switch (parts[0]) {
+      case undefined: return home();
+      case 'login': return authPage('login');
+      case 'register': return authPage('register', params.get('role'));
+      case 'ubt': return ubtPage();
+      case 'critical': return criticalPage();
+      case 'school': return schoolPage();
+      case 'trial': return trialPage();
+      case 'test': return testPage(decodeURIComponent(parts[1] || ''), parts[2] === 'exam' ? 'exam' : 'practice');
+      case 'result': return resultPage(parts[1]);
+      case 'cabinet': return cabinetPage(parts[1], params);
+      default: return notFound();
+    }
+  } catch (e) {
+    console.error(e);
+    clear(view).appendChild(h('div', { class: 'alert alert-error' }, 'Қате орын алды: ', e.message));
+  }
+}
+
+const page = (...children) => clear(view).append(...children.flat().filter(Boolean));
+const notFound = () => page(h('section', { class: 'container narrow center' }, h('h1', null, 'Бет табылмады'), h('a', { href: '#/', class: 'btn btn-primary' }, 'Басты бетке')));
+
+// ───────── Басты бет ─────────
+function home() {
+  const total = ALL_SETS.reduce((s, x) => s + x.questions.length, 0);
+  const card = (href, icon, title, text) => h('a', { href, class: 'feature' }, h('span', { class: 'feature-icon' }, icon), h('h3', null, title), h('p', null, text));
+  page(
+    h('section', { class: 'hero' },
+      h('div', { class: 'container hero-inner' },
+        h('div', null,
+          h('div', { class: 'eyebrow light' }, 'Қазақстан тарихы · Дүниежүзі тарихы'),
+          h('h1', null, 'Тарихты жаттама — ', h('em', null, 'түсін.')),
+          h('p', { class: 'lead' }, 'ҰБТ-ға дайындық, БЖБ/ТЖБ үлгілері және дерекпен жұмыс істеуге үйрететін сыни ойлау тапсырмалары. Әр жауаптың түсіндірмесі бар, нәтижең мұғаліміңе көрінеді.'),
+          h('div', { class: 'hero-actions' },
+            state.user
+              ? h('a', { href: '#/trial', class: 'btn btn-gold btn-lg' }, 'Сынақ тест тапсыру')
+              : [h('a', { href: '#/register', class: 'btn btn-gold btn-lg' }, 'Оқушы ретінде тіркелу'), h('a', { href: '#/register?role=teacher', class: 'btn btn-outline-light btn-lg' }, 'Мұғалім ретінде тіркелу')])),
+        h('div', { class: 'hero-stats' },
+          h('div', null, h('b', null, total), h('span', null, 'тапсырма')),
+          h('div', null, h('b', null, '5–11'), h('span', null, 'сынып')),
+          h('div', null, h('b', null, '2'), h('span', null, 'пән'))))),
+    h('section', { class: 'container' },
+      h('div', { class: 'features' },
+        card('#/ubt', '🎓', 'ҰБТ', 'Қазақстан тарихы (20 тапсырма) және Дүниежүзі тарихы (бейіндік, 40 тапсырма) ресми форматында.'),
+        card('#/critical', '🧭', 'Сыни ойлау', 'Хронология, сәйкестендіру, тарихи дерекпен жұмыс, факт пен пікірді ажырату.'),
+        card('#/school', '📘', 'БЖБ / ТЖБ', '5–11 сыныптарға арналған бөлім және тоқсан бойынша жиынтық бағалау үлгілері.'),
+        card('#/trial', '⏱', 'Сынақ тест', 'Таймермен, кеңессіз, нақты емтихан жағдайында. Нәтиже мұғалімге автоматты түрде жіберіледі.')),
+      h('div', { class: 'how card' },
+        h('h2', null, 'Қалай жұмыс істейді?'),
+        h('ol', { class: 'steps' },
+          h('li', null, h('b', null, 'Тіркел. '), 'Аты-жөнің мен сыныбыңды жаз. Мұғалімдер мектеп берген арнайы кодпен тіркеледі.'),
+          h('li', null, h('b', null, 'Жаттық. '), 'Жаттығу режимінде әр жауаптан кейін түсіндірме шығады: неге дұрыс, неге қате.'),
+          h('li', null, h('b', null, 'Тексер. '), 'Сынақ тест — таймермен. Соңында қателерді талдайсың.'),
+          h('li', null, h('b', null, 'Мұғалім көреді. '), 'Әр нәтиже мұғалім кабинетіне түседі: сынып, пән, бөлім бойынша сүзгі және Excel-ге жүктеу.')))));
+}
+
+// ───────── Тіркелу / кіру ─────────
+function authPage(kind, roleParam) {
+  if (state.user) {
+    const back = sessionStorage.getItem('to_return');
+    sessionStorage.removeItem('to_return');
+    location.hash = back || '#/cabinet';
+    return;
+  }
+  const isReg = kind === 'register';
+  let role = roleParam === 'teacher' ? 'teacher' : 'student';
+  const errEl = h('div', { class: 'alert alert-error', hidden: true });
+  const form = h('form', { class: 'card auth-card', onsubmit: submit, novalidate: true });
+
+  function draw() {
+    clear(form).append(
+      h('h1', null, isReg ? 'Тіркелу' : 'Жүйеге кіру'),
+      isReg ? h('div', { class: 'segmented', role: 'tablist' },
+        [['student', '🎒 Оқушы'], ['teacher', '👩‍🏫 Мұғалім']].map(([r, t]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(role === r), class: role === r ? 'active' : '', onclick: () => { role = r; draw(); } }, t))) : null,
+      errEl,
+      isReg ? h('label', { class: 'field' }, h('span', null, 'Аты-жөні'), h('input', { name: 'name', autocomplete: 'name', placeholder: 'Мысалы: Нұрланов Асқар', required: true })) : null,
+      isReg && role === 'student' ? h('label', { class: 'field' }, h('span', null, 'Сынып'), h('input', { name: 'className', placeholder: 'Мысалы: 9 Ә', required: true, maxlength: 20 })) : null,
+      h('label', { class: 'field' }, h('span', null, 'Логин'), h('input', { name: 'login', autocomplete: 'username', placeholder: 'мысалы: asqar.n', required: true, autocapitalize: 'none', spellcheck: 'false' }),
+        isReg ? h('small', { class: 'muted' }, 'Тек кіші латын әріптері, цифрлар, нүкте немесе сызықша. Электронды пошта қажет емес.') : null),
+      h('label', { class: 'field' }, h('span', null, 'Құпиясөз'), h('input', { name: 'password', type: 'password', autocomplete: isReg ? 'new-password' : 'current-password', required: true, minlength: 6 })),
+      isReg && role === 'teacher' ? h('label', { class: 'field' }, h('span', null, 'Мұғалім коды'), h('input', { name: 'teacherCode', required: true, autocomplete: 'off' }),
+        h('small', { class: 'muted' }, state.store.mode === 'demo' ? 'Демо режимде код: DEMO' : 'Кодты мектеп әкімшісінен (сайт иесінен) алыңыз.')) : null,
+      h('button', { class: 'btn btn-primary btn-block', type: 'submit' }, isReg ? 'Тіркелу' : 'Кіру'),
+      h('p', { class: 'center muted' }, isReg ? ['Аккаунтыңыз бар ма? ', h('a', { href: '#/login' }, 'Кіру')] : ['Аккаунтыңыз жоқ па? ', h('a', { href: '#/register' }, 'Тіркелу')]));
+  }
+
+  async function submit(e) {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(form));
+    const btn = form.querySelector('button[type=submit]');
+    errEl.hidden = true;
+    fd.login = (fd.login || '').trim().toLowerCase();
+    if (isReg && !LOGIN_RE.test(fd.login)) return showErr('Логин 3–30 таңбадан тұруы керек: тек кіші латын әріптері, цифрлар, нүкте, сызықша (мысалы: asqar.n). Қазақша әріптер мен бос орын қолданылмайды.');
+    btn.disabled = true; btn.textContent = 'Күте тұрыңыз…';
+    try {
+      const p = isReg ? await state.store.register({ ...fd, role }) : await state.store.login(fd.login, fd.password);
+      toast(`Қош келдіңіз, ${p.name}!`, 'success'); // бағыттауды onAuth → route() жасайды
+    } catch (err) {
+      showErr(err.message);
+      btn.disabled = false; btn.textContent = isReg ? 'Тіркелу' : 'Кіру';
+    }
+  }
+  function showErr(m) { errEl.textContent = m; errEl.hidden = false; }
+  draw();
+  page(h('section', { class: 'container auth' }, form));
+}
+
+// ───────── Тест тізімдері ─────────
+function setRow(set, { practice = true, exam = true } = {}) {
+  return h('div', { class: 'set-row' },
+    h('div', { class: 'set-info' },
+      h('b', null, set.title),
+      h('span', { class: 'muted small' }, `${set.questions.length} тапсырма · ${maxPoints(set.questions)} ұпай · ${set.minutes} мин`)),
+    h('div', { class: 'set-actions' },
+      practice ? h('a', { class: 'btn btn-ghost btn-sm', href: `#/test/${encodeURIComponent(set.id)}/practice` }, 'Жаттығу') : null,
+      exam ? h('a', { class: 'btn btn-primary btn-sm', href: `#/test/${encodeURIComponent(set.id)}/exam` }, 'Сынақ тест') : null));
+}
+
+function ubtPage() {
+  const block = (subject, desc) => {
+    const sets = UBT_SETS.filter((s) => s.subject === subject).map((s) => fullSet(s.id));
+    const extra = fullSet(`ubt-extra-${subject}`);
+    return h('div', { class: 'card subject-card' },
+      h('div', { class: 'subject-head' }, h('h2', null, SUBJECTS[subject]), h('span', { class: 'pill' }, subject === 'kz' ? 'міндетті пән' : 'бейіндік пән')),
+      h('p', { class: 'muted' }, desc),
+      sets.map((s) => setRow(s)),
+      extra ? setRow(extra, { exam: false }) : null);
+  };
+  page(h('section', { class: 'container' },
+    h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Ұлттық бірыңғай тестілеу'), h('h1', null, 'ҰБТ-ға дайындық'))),
+    h('div', { class: 'alert alert-info' }, '«Жаттығу» режимінде әр сұрақтан кейін дұрыс жауап пен түсіндірмені көресіз. «Сынақ тест» — таймермен, кеңессіз. Екеуінің де нәтижесі мұғалімге жіберіледі.'),
+    h('div', { class: 'grid-2' },
+      block('kz', 'Формат: 20 тапсырма. 15 бір жауапты және 5 контекстік (тарихи мәтінмен жұмыс). Әр тапсырма — 1 ұпай.'),
+      block('world', 'Формат: 40 тапсырма. 25 бір жауапты, 5 контекстік (1 ұпайдан) және 10 бірнеше жауапты (2 ұпайдан). Барлығы 50 ұпай.')),
+    h('a', { href: '#/critical', class: 'card banner-link' }, h('span', { class: 'feature-icon' }, '🧭'),
+      h('div', null, h('h3', null, 'Сыни ойлау тапсырмалары'), h('p', { class: 'muted' }, 'ҰБТ-дағы контекстік тапсырмаларға дайындық: дерекпен жұмыс, хронология, себеп-салдар, факт пен пікір.')))));
+}
+
+function criticalPage() {
+  const types = [['📜', 'Дерекпен жұмыс', 'Тарихи мәтінді оқып, қай кезең, қай мемлекет туралы екенін анықтау.'], ['⏳', 'Хронология', 'Оқиғаларды ретімен орналастыру.'], ['🔗', 'Сәйкестендіру', 'Тұлға мен еңбекті, мемлекет пен астананы байланыстыру.'], ['⚖️', 'Факт пен пікір', 'Дәлелденетін мәлімет пен бағалауды ажырату.'], ['🔍', 'Себеп-салдар', 'Оқиғаның себебін оның салдарынан ажырату.']];
+  page(h('section', { class: 'container' },
+    h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'ҰБТ · Контекстік тапсырмалар'), h('h1', null, 'Сыни ойлау тапсырмалары'))),
+    h('div', { class: 'type-grid' }, types.map(([i, t, d]) => h('div', { class: 'type-card' }, h('span', null, i), h('b', null, t), h('p', { class: 'muted small' }, d)))),
+    h('div', { class: 'grid-2' }, CRITICAL_SETS.map((s) => h('div', { class: 'card' }, h('h2', null, SUBJECTS[s.subject]), setRow(fullSet(s.id)))))));
+}
+
+function schoolPage() {
+  const subj = state.schoolSubject;
+  if (!GRADES[subj].includes(state.schoolGrade)) state.schoolGrade = GRADES[subj][GRADES[subj].length - 1];
+  const grade = state.schoolGrade;
+  const isTeacher = state.user?.role === 'teacher';
+  const rerender = () => schoolPage();
+  const termCard = (term) => h('div', { class: 'card term-card' },
+    h('h3', null, `${term}-тоқсан`),
+    ['bjb', 'tjb'].map((kind) => {
+      const id = schoolSetId(subj, grade, term, kind);
+      const set = fullSet(id);
+      return h('div', { class: 'term-row' },
+        h('span', { class: `pill pill-${kind}` }, KINDS[kind]),
+        set
+          ? h('div', { class: 'term-body' },
+            h('span', { class: 'small' }, set.topic || `${set.questions.length} сұрақ`, h('span', { class: 'muted' }, ` · ${set.questions.length} сұрақ`)),
+            h('span', { class: 'set-actions' },
+              h('a', { class: 'btn btn-ghost btn-sm', href: `#/test/${encodeURIComponent(id)}/practice` }, 'Жаттығу'),
+              h('a', { class: 'btn btn-primary btn-sm', href: `#/test/${encodeURIComponent(id)}/exam` }, 'Тапсыру')))
+          : h('div', { class: 'term-body' }, h('span', { class: 'muted small' }, 'Әзірге тапсырма жоқ'),
+            isTeacher ? h('a', { class: 'btn btn-ghost btn-sm', href: `#/cabinet/questions?subject=${subj}&grade=${grade}&term=${term}&kind=${kind}` }, '+ Сұрақ қосу') : null));
+    }));
+  page(h('section', { class: 'container' },
+    h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Жиынтық бағалау'), h('h1', null, 'БЖБ / ТЖБ'))),
+    h('div', { class: 'toolbar' },
+      h('div', { class: 'segmented' }, Object.entries(SUBJECTS).map(([k, t]) => h('button', { class: subj === k ? 'active' : '', onclick: () => { state.schoolSubject = k; rerender(); } }, t))),
+      h('div', { class: 'chips' }, GRADES[subj].map((g) => h('button', { class: 'chip' + (g === grade ? ' active' : ''), onclick: () => { state.schoolGrade = g; rerender(); } }, `${g}-сынып`)))),
+    h('div', { class: 'term-grid' }, [1, 2, 3, 4].map(termCard)),
+    h('p', { class: 'muted small' }, 'БЖБ — бөлім бойынша жиынтық бағалау, ТЖБ — тоқсан бойынша жиынтық бағалау. Бос бөлімдерді мұғалімдер «Мұғалім кабинеті → Сұрақтар» арқылы толықтырады.')));
+}
+
+function trialPage() {
+  const all = [...UBT_SETS, ...CRITICAL_SETS].map((s) => fullSet(s.id));
+  page(h('section', { class: 'container' },
+    h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Емтихан жағдайында'), h('h1', null, 'Сынақ тест'))),
+    h('div', { class: 'card rules' },
+      h('h2', null, 'Ережелер'),
+      h('ul', null,
+        h('li', null, 'Тест уақыты шектеулі: таймер жоғарғы бұрышта тұрады, уақыт біткенде тест автоматты түрде тапсырылады.'),
+        h('li', null, 'Тест барысында дұрыс жауап көрсетілмейді. Талдау соңында шығады.'),
+        h('li', null, 'Бетті жаңартсаңыз, жауаптарыңыз сақталады, ал таймер тоқтамайды.'),
+        h('li', null, 'Нәтижеңіз мұғалім кабинетіне автоматты түрде жіберіледі.'))),
+    h('div', { class: 'card' }, h('h2', null, 'Тестті таңдаңыз'), all.map((s) => setRow(s, { practice: false })))));
+}
+
+// ───────── Тест ─────────
+function testPage(setId, mode) {
+  if (!requireLogin()) return;
+  const set = fullSet(setId);
+  if (!set) return notFound();
+  state.dispose = runTest(view, {
+    set, mode, user: state.user,
+    onSubmit: async (draft) => {
+      const id = await state.store.saveResult(JSON.parse(JSON.stringify(draft)));
+      toast('Нәтиже сақталды ✓', 'success');
+      location.hash = `#/result/${id}`;
+    },
+  });
+}
+
+async function resultPage(id) {
+  if (!requireLogin()) return;
+  page(h('div', { class: 'loading' }, 'Жүктелуде…'));
+  let r;
+  try { r = await state.store.getResult(id); } catch (e) { return page(h('section', { class: 'container' }, h('div', { class: 'alert alert-error' }, e.message))); }
+  const p = pct(r.score, r.max);
+  let onlyWrong = false;
+  const list = h('div', { class: 'review' });
+  const drawList = () => {
+    clear(list);
+    for (const it of r.items || []) {
+      if (onlyWrong && it.points === it.max) continue;
+      const st = it.points === it.max ? 'ok' : it.points ? 'part' : 'bad';
+      list.appendChild(h('div', { class: `review-item ${st}` },
+        h('div', { class: 'review-top' }, h('span', { class: 'q-num' }, `${it.n}-сұрақ`), h('span', { class: `badge ${st}` }, `${it.points}/${it.max}`)),
+        it.source ? h('details', { class: 'source-mini' }, h('summary', null, '📜 Дерек мәтіні'), h('p', null, it.source)) : null,
+        h('p', { class: 'q-text' }, it.q),
+        h('div', { class: 'answers' },
+          h('div', null, h('span', { class: 'muted small' }, 'Берілген жауап'), h('div', null, it.given)),
+          h('div', null, h('span', { class: 'muted small' }, 'Дұрыс жауап'), h('div', null, it.correct))),
+        it.explain ? h('p', { class: 'explain' }, '💡 ', it.explain) : null));
+    }
+    if (!list.firstChild) list.appendChild(h('p', { class: 'empty' }, 'Қате жауап жоқ. Тамаша нәтиже! 🎉'));
+  };
+  const isTeacher = state.user.role === 'teacher';
+  page(h('section', { class: 'container narrow' },
+    h('a', { href: isTeacher ? '#/cabinet/results' : '#/cabinet', class: 'back' }, '← Кабинетке оралу'),
+    h('div', { class: 'card result-hero' },
+      h('div', { class: `ring ${levelClass(p)}`, style: `--p:${p}` }, h('b', null, p + '%')),
+      h('div', null,
+        isTeacher ? h('div', { class: 'eyebrow' }, `${r.name} · ${r.className || ''}`) : null,
+        h('h1', null, r.title),
+        h('p', { class: 'muted' }, `${testKindLabel(r)} · ${MODE_LABEL[r.mode] || ''} · ${fmtDate(r.createdAt)} · уақыты ${fmtDuration(r.durationSec)}`),
+        h('div', { class: 'score' }, h('b', null, r.score), ` / ${r.max} ұпай`),
+        h('p', null, p >= 85 ? 'Өте жақсы! Білімің берік.' : p >= 60 ? 'Жақсы нәтиже. Қателерді талдап, қайталап көр.' : 'Тақырыпты қайталау керек. Төмендегі түсіндірмелерді мұқият оқы.'),
+        !isTeacher && r.setId ? h('a', { class: 'btn btn-ghost btn-sm', href: `#/test/${encodeURIComponent(r.setId)}/${r.mode}` }, '↻ Қайта тапсыру') : null)),
+    h('div', { class: 'review-head' }, h('h2', null, 'Жауаптарды талдау'),
+      h('label', { class: 'switch' }, h('input', { type: 'checkbox', onchange: (e) => { onlyWrong = e.target.checked; drawList(); } }), ' Тек қателерді көрсету')),
+    list));
+  drawList();
+}
+
+// ───────── Кабинет ─────────
+async function cabinetPage(tab, params) {
+  if (!requireLogin()) return;
+  if (state.user.role === 'teacher') {
+    const box = h('section', { class: 'container' });
+    page(box);
+    return renderTeacher(box, { store: state.store, user: state.user, tab: tab || 'results', params, onQuestionsChanged: loadExtra });
+  }
+  page(h('div', { class: 'loading' }, 'Жүктелуде…'));
+  let results = [];
+  try { results = await state.store.myResults(); } catch (e) { return page(h('section', { class: 'container' }, h('div', { class: 'alert alert-error' }, e.message))); }
+  const avg = (rs) => (rs.length ? Math.round(rs.reduce((s, r) => s + pct(r.score, r.max), 0) / rs.length) : null);
+  const bySubject = Object.keys(SUBJECTS).map((k) => [k, results.filter((r) => r.subject === k)]);
+  page(h('section', { class: 'container' },
+    h('div', { class: 'page-head' },
+      h('div', null, h('div', { class: 'eyebrow' }, `Оқушы · ${state.user.className}`), h('h1', null, state.user.name)),
+      h('div', { class: 'stat-row' },
+        h('div', { class: 'stat' }, h('b', null, results.length), h('span', null, 'тапсырылған тест')),
+        h('div', { class: 'stat' }, h('b', null, avg(results) == null ? '—' : avg(results) + '%'), h('span', null, 'орташа нәтиже')),
+        h('div', { class: 'stat' }, h('b', null, results.length ? Math.max(...results.map((r) => pct(r.score, r.max))) + '%' : '—'), h('span', null, 'ең жақсы')))),
+    h('div', { class: 'grid-2' }, bySubject.map(([k, rs]) => h('div', { class: 'card' },
+      h('h3', null, SUBJECTS[k]),
+      rs.length ? h('div', { class: 'spark', title: 'Соңғы нәтижелер (%)' }, rs.slice(0, 12).reverse().map((r) => { const p = pct(r.score, r.max); return h('span', { class: levelClass(p), style: `height:${Math.max(6, p)}%`, title: `${r.title}: ${p}%` }); })) : null,
+      h('p', { class: 'muted' }, rs.length ? `${rs.length} тест · орташа ${avg(rs)}%` : 'Әзірге тест тапсырылмаған.')))),
+    h('h2', null, 'Нәтижелер тарихы'),
+    results.length
+      ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+        h('thead', null, h('tr', null, ['Тест', 'Бөлім', 'Ұпай', '%', 'Уақыт', 'Күні'].map((t) => h('th', null, t)))),
+        h('tbody', null, results.map((r) => { const p = pct(r.score, r.max); return h('tr', null,
+          h('td', { class: 'td-title' }, h('a', { href: `#/result/${r.id}` }, r.title), h('div', { class: 'muted small' }, MODE_LABEL[r.mode] || '')),
+          h('td', null, testKindLabel(r)), h('td', null, `${r.score}/${r.max}`),
+          h('td', null, h('span', { class: `badge ${levelClass(p)}` }, p + '%')),
+          h('td', null, fmtDuration(r.durationSec)), h('td', { class: 'nowrap' }, fmtDate(r.createdAt))); }))))
+      : h('div', { class: 'card center' }, h('p', null, 'Сіз әлі тест тапсырған жоқсыз.'), h('a', { href: '#/ubt', class: 'btn btn-primary' }, 'ҰБТ-ға дайындықты бастау'))));
+}
+
+// ───────── Іске қосу ─────────
+async function start() {
+  const cfg = window.__FIREBASE_CONFIG__ || firebaseConfig;
+  try {
+    state.store = await createStore(cfg);
+  } catch (e) {
+    clear(view).appendChild(h('div', { class: 'container' }, h('div', { class: 'alert alert-error' }, 'Firebase-ке қосылу мүмкін болмады. Интернетті және js/firebase-config.js баптауын тексеріңіз. ', e.message)));
+    return;
+  }
+  if (state.store.mode === 'demo') document.getElementById('demo-banner').hidden = false;
+  state.store.onAuth(async (u) => {
+    const changed = state.user === undefined || (state.user?.uid !== u?.uid);
+    state.user = u;
+    if (changed) { await loadExtra(); route(); } else renderNav();
+  });
+  window.addEventListener('hashchange', route);
+}
+start();

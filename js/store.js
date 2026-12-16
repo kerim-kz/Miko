@@ -1,0 +1,217 @@
+// Деректер қабаты. Екі режим:
+//  • demo     — firebase-config.js бос болса; бәрі осы браузердің localStorage-інде
+//  • firebase — Firebase Auth + Firestore; деректер ортақ, мұғалім барлық құрылғыдан көреді
+//
+// Store интерфейсі:
+//  mode, demoTeacherCode
+//  onAuth(cb)                          → cb(profile | null), profile = {uid,name,login,role,className}
+//  register({login,password,name,role,className,teacherCode}) → profile
+//  login(login, password)              → profile
+//  logout()
+//  saveResult(r)                       → id
+//  myResults(), allResults(), allUsers(), getResult(id)
+//  listQuestions(), addQuestion(q), deleteQuestion(id), deleteResult(id)
+
+export const LOGIN_RE = /^[a-z0-9._-]{3,30}$/;
+const EMAIL_DOMAIN = 'tarih-ordasy.app';
+const SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
+
+export class StoreError extends Error {}
+
+export function validateRegistration({ login, password, name, role, className }) {
+  if (!LOGIN_RE.test(login || '')) throw new StoreError('Логин 3–30 таңбадан тұруы керек: тек кіші латын әріптері, цифрлар, нүкте, сызықша (мысалы: asqar.n).');
+  if (!password || password.length < 6) throw new StoreError('Құпиясөз кемінде 6 таңбадан тұруы керек.');
+  if (!name || name.trim().length < 3) throw new StoreError('Аты-жөніңізді толық жазыңыз.');
+  if (!['student', 'teacher'].includes(role)) throw new StoreError('Рөл белгісіз.');
+  if (role === 'student' && !(className || '').trim()) throw new StoreError('Сыныбыңызды жазыңыз (мысалы: 9 Ә).');
+}
+
+const byNewest = (a, b) => (b.createdAt || 0) - (a.createdAt || 0);
+
+export async function createStore(config) {
+  const hasConfig = config && config.apiKey && config.projectId;
+  return hasConfig ? createFirebaseStore(config) : createDemoStore();
+}
+
+// ─────────────────────────── ДЕМО ───────────────────────────
+function createDemoStore() {
+  const K = { users: 'to_users', session: 'to_session', results: 'to_results', questions: 'to_questions' };
+  const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+  const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+  const listeners = new Set();
+  const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  const hash = async (s) => {
+    if (!crypto.subtle) return 'plain:' + s;
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  };
+  const publicProfile = (u) => (!u ? null : { uid: u.uid, name: u.name, login: u.login, role: u.role, className: u.className || '' });
+  const current = () => publicProfile(read(K.users, []).find((u) => u.uid === read(K.session, null)));
+  const emit = () => { const p = current(); listeners.forEach((cb) => cb(p)); };
+  const requireUser = () => { const p = current(); if (!p) throw new StoreError('Алдымен жүйеге кіріңіз.'); return p; };
+  const requireTeacher = () => { const p = requireUser(); if (p.role !== 'teacher') throw new StoreError('Бұл әрекет тек мұғалімге рұқсат.'); return p; };
+
+  return {
+    mode: 'demo',
+    demoTeacherCode: 'DEMO',
+    onAuth(cb) { listeners.add(cb); setTimeout(() => cb(current()), 0); return () => listeners.delete(cb); },
+    async register(data) {
+      validateRegistration(data);
+      const users = read(K.users, []);
+      if (users.some((u) => u.login === data.login)) throw new StoreError('Бұл логин бос емес. Басқа логин таңдаңыз.');
+      if (data.role === 'teacher' && data.teacherCode !== 'DEMO') throw new StoreError('Мұғалім коды қате.');
+      const u = { uid: uid(), login: data.login, name: data.name.trim(), role: data.role, className: data.role === 'student' ? data.className.trim() : '', pass: await hash(data.password), createdAt: Date.now() };
+      users.push(u); write(K.users, users); write(K.session, u.uid); emit();
+      return publicProfile(u);
+    },
+    async login(login, password) {
+      const u = read(K.users, []).find((x) => x.login === (login || '').trim().toLowerCase());
+      if (!u || u.pass !== await hash(password)) throw new StoreError('Логин немесе құпиясөз қате.');
+      write(K.session, u.uid); emit();
+      return publicProfile(u);
+    },
+    async logout() { localStorage.removeItem(K.session); emit(); },
+    async saveResult(r) {
+      const p = requireUser();
+      const all = read(K.results, []);
+      const rec = { ...r, id: uid(), uid: p.uid, name: p.name, className: p.className, createdAt: Date.now() };
+      all.push(rec); write(K.results, all);
+      return rec.id;
+    },
+    async myResults() { const p = requireUser(); return read(K.results, []).filter((r) => r.uid === p.uid).sort(byNewest); },
+    async allResults() { requireTeacher(); return read(K.results, []).sort(byNewest); },
+    async getResult(id) {
+      const p = requireUser();
+      const r = read(K.results, []).find((x) => x.id === id);
+      if (!r || (r.uid !== p.uid && p.role !== 'teacher')) throw new StoreError('Нәтиже табылмады.');
+      return r;
+    },
+    async deleteResult(id) { requireTeacher(); write(K.results, read(K.results, []).filter((r) => r.id !== id)); },
+    async allUsers() { requireTeacher(); return read(K.users, []).map(publicProfile); },
+    async listQuestions() { return read(K.questions, []); },
+    async addQuestion(q) {
+      const p = requireTeacher();
+      const all = read(K.questions, []);
+      const rec = { ...q, id: uid(), createdBy: p.uid, createdAt: Date.now() };
+      all.push(rec); write(K.questions, all); return rec.id;
+    },
+    async deleteQuestion(id) { requireTeacher(); write(K.questions, read(K.questions, []).filter((q) => q.id !== id)); },
+  };
+}
+
+// ─────────────────────────── FIREBASE ───────────────────────────
+async function createFirebaseStore(config) {
+  const [{ initializeApp }, A, F] = await Promise.all([
+    import(`${SDK}/firebase-app.js`),
+    import(`${SDK}/firebase-auth.js`),
+    import(`${SDK}/firebase-firestore.js`),
+  ]);
+  const app = initializeApp(config);
+  const auth = A.getAuth(app);
+  const db = F.getFirestore(app);
+  if (config.useEmulator) {
+    A.connectAuthEmulator(auth, `http://${config.useEmulator}:9099`, { disableWarnings: true });
+    F.connectFirestoreEmulator(db, config.useEmulator, 8080);
+  }
+
+  const email = (login) => `${(login || '').trim().toLowerCase()}@${EMAIL_DOMAIN}`;
+  const listeners = new Set();
+  let profile = null;
+  let registering = false;
+  let ready = false;
+
+  const authMessage = (e) => {
+    const c = e && e.code || '';
+    if (c.includes('email-already-in-use')) return 'Бұл логин бос емес. Басқа логин таңдаңыз.';
+    if (c.includes('invalid-credential') || c.includes('wrong-password') || c.includes('user-not-found') || c.includes('invalid-email')) return 'Логин немесе құпиясөз қате.';
+    if (c.includes('weak-password')) return 'Құпиясөз тым әлсіз (кемінде 6 таңба).';
+    if (c.includes('too-many-requests')) return 'Тым көп әрекет. Біраз уақыттан кейін қайталаңыз.';
+    if (c.includes('network')) return 'Интернет байланысын тексеріңіз.';
+    if (c.includes('permission-denied')) return 'Рұқсат жоқ.';
+    return 'Қате: ' + (e && e.message || e);
+  };
+  const wrap = async (fn) => { try { return await fn(); } catch (e) { throw e instanceof StoreError ? e : new StoreError(authMessage(e)); } };
+  const emit = () => listeners.forEach((cb) => cb(profile));
+  const toMs = (t) => (t && typeof t.toMillis === 'function' ? t.toMillis() : t || 0);
+  const fromDoc = (d) => { const x = d.data(); return { ...x, id: d.id, createdAt: toMs(x.createdAt) }; };
+  const loadProfile = async (user) => {
+    const snap = await F.getDoc(F.doc(db, 'users', user.uid));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return { uid: user.uid, name: d.name, login: d.login, role: d.role, className: d.className || '' };
+  };
+  const requireUser = () => { if (!profile) throw new StoreError('Алдымен жүйеге кіріңіз.'); return profile; };
+  const requireTeacher = () => { const p = requireUser(); if (p.role !== 'teacher') throw new StoreError('Бұл әрекет тек мұғалімге рұқсат.'); return p; };
+
+  A.onAuthStateChanged(auth, async (user) => {
+    if (registering) return;
+    if (!user) { profile = null; ready = true; emit(); return; }
+    try {
+      profile = await loadProfile(user);
+      if (!profile) await A.signOut(auth); // профилі жоқ «жартылай» аккаунт
+    } catch { profile = null; }
+    ready = true; emit();
+  });
+
+  return {
+    mode: 'firebase',
+    onAuth(cb) { listeners.add(cb); if (ready) setTimeout(() => cb(profile), 0); return () => listeners.delete(cb); },
+    async register(data) {
+      validateRegistration(data);
+      registering = true;
+      let cred;
+      try {
+        cred = await wrap(() => A.createUserWithEmailAndPassword(auth, email(data.login), data.password));
+        const doc = { name: data.name.trim(), login: data.login, role: data.role, createdAt: F.serverTimestamp() };
+        if (data.role === 'student') doc.className = data.className.trim();
+        else doc.teacherCode = (data.teacherCode || '').trim();
+        try {
+          await F.setDoc(F.doc(db, 'users', cred.user.uid), doc);
+        } catch (e) {
+          await cred.user.delete().catch(() => A.signOut(auth));
+          throw new StoreError(data.role === 'teacher' ? 'Мұғалім коды қате.' : authMessage(e));
+        }
+        profile = { uid: cred.user.uid, name: doc.name, login: doc.login, role: doc.role, className: doc.className || '' };
+        return profile;
+      } finally {
+        registering = false; ready = true; emit();
+      }
+    },
+    async login(login, password) {
+      return wrap(async () => {
+        const cred = await A.signInWithEmailAndPassword(auth, email(login), password);
+        const p = await loadProfile(cred.user);
+        if (!p) { await A.signOut(auth); throw new StoreError('Аккаунт профилі табылмады. Қайта тіркеліңіз.'); }
+        profile = p; return p;
+      });
+    },
+    async logout() { await A.signOut(auth); },
+    async saveResult(r) {
+      const p = requireUser();
+      return wrap(async () => (await F.addDoc(F.collection(db, 'results'), { ...r, uid: p.uid, name: p.name, className: p.className, createdAt: F.serverTimestamp() })).id);
+    },
+    async myResults() {
+      const p = requireUser();
+      return wrap(async () => (await F.getDocs(F.query(F.collection(db, 'results'), F.where('uid', '==', p.uid)))).docs.map(fromDoc).sort(byNewest));
+    },
+    async allResults() { requireTeacher(); return wrap(async () => (await F.getDocs(F.collection(db, 'results'))).docs.map(fromDoc).sort(byNewest)); },
+    async getResult(id) {
+      requireUser();
+      return wrap(async () => { const s = await F.getDoc(F.doc(db, 'results', id)); if (!s.exists()) throw new StoreError('Нәтиже табылмады.'); return fromDoc(s); });
+    },
+    async deleteResult(id) { requireTeacher(); return wrap(() => F.deleteDoc(F.doc(db, 'results', id))); },
+    async allUsers() {
+      requireTeacher();
+      return wrap(async () => (await F.getDocs(F.collection(db, 'users'))).docs.map((d) => { const x = d.data(); return { uid: d.id, name: x.name, login: x.login, role: x.role, className: x.className || '' }; }));
+    },
+    async listQuestions() {
+      if (!profile) return [];
+      return wrap(async () => (await F.getDocs(F.collection(db, 'questions'))).docs.map(fromDoc));
+    },
+    async addQuestion(q) {
+      const p = requireTeacher();
+      return wrap(async () => (await F.addDoc(F.collection(db, 'questions'), { ...q, createdBy: p.uid, createdAt: F.serverTimestamp() })).id);
+    },
+    async deleteQuestion(id) { requireTeacher(); return wrap(() => F.deleteDoc(F.doc(db, 'questions', id))); },
+  };
+}
