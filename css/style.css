@@ -366,8 +366,10 @@ a.stat.stat-warn b { color: #8a5a00; }
 .method .field textarea, .method-table textarea { width: 100%; font: inherit; font-size: .95rem; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; resize: vertical; background: #fff; }
 .method-table { min-width: 640px; }
 .method-table th, .method-table td { vertical-align: top; }
-.method-table td { min-width: 150px; padding: 6px; }
-.method-table .row-label { font-weight: 600; color: var(--navy-deep); background: #faf7f0; min-width: 90px; white-space: normal; }
+.method-table th { white-space: normal; line-height: 1.35; }
+.method-table td { min-width: 130px; padding: 6px; }
+.method-table .row-label { font-weight: 600; color: var(--navy-deep); background: #faf7f0; min-width: 44px; white-space: normal; }
+.method-table .row-del { min-width: 0; width: 36px; }
 .table-view .method-table td { white-space: pre-wrap; }
 .tv-field { background: #fffdf8; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 8px 0; white-space: pre-wrap; }
 .tv-reflect { border-color: var(--gold); }

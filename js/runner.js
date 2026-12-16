@@ -241,7 +241,7 @@ export function runTest(root, { set, mode, user, onSubmit }) {
         h('tbody', null, t.cells.map((r, i) => h('tr', null,
           h('th', { scope: 'row', class: 'row-label' }, q.rowLabels ? q.rowLabels[i] : String(i + 1)),
           cols.map((c, k) => h('td', null, area(r[k], `${q.rowLabels ? q.rowLabels[i] : i + 1}-жол, ${c}`, 3, CELL_LIMIT, (v) => { r[k] = v; }))),
-          q.rowLabels ? null : h('td', null, t.cells.length > 1 ? h('button', { type: 'button', class: 'icon-btn', title: 'Жолды өшіру', 'aria-label': `${i + 1}-жолды өшіру`, onclick: () => { t.cells.splice(i, 1); save(); renderCard(); } }, '✕') : null)))))),
+          q.rowLabels ? null : h('td', { class: 'row-del' }, t.cells.length > 1 ? h('button', { type: 'button', class: 'icon-btn', title: 'Жолды өшіру', 'aria-label': `${i + 1}-жолды өшіру`, onclick: () => { t.cells.splice(i, 1); save(); renderCard(); } }, '✕') : null)))))),
       !q.rowLabels && t.cells.length < MAX_ROWS
         ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => { t.cells.push(cols.map(() => '')); save(); renderCard(); } }, '+ Жол қосу')
         : null,
