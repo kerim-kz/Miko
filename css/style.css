@@ -329,6 +329,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--n
 a.stat.stat-warn { text-decoration: none; border-color: #f0d9a8; background: #fdf4e3; }
 a.stat.stat-warn b { color: #8a5a00; }
 
+.spec-table td:nth-child(n+2), .spec-table th:nth-child(n+2) { text-align: center; width: 70px; }
+
 /* ── Хронология ── */
 .search { flex: 1; min-width: 240px; font: inherit; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 .era h3 { margin-top: 0; }

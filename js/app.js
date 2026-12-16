@@ -42,8 +42,10 @@ document.getElementById('backdrop').addEventListener('click', () => setMenu(fals
 
 function renderNav() {
   const u = state.user;
-  const cur = location.hash.split('?')[0] || '#/';
-  const isActive = (href) => cur === href || (href === '#/' && cur === '#') || (href === '#/cabinet/results' && cur === '#/cabinet');
+  const full = location.hash || '#/';
+  const cur = full.split('?')[0];
+  const isActive = (href) => (href.includes('?') ? full === href
+    : (cur === href && !(href === '#/cabinet/results' && full.includes('status=pending'))) || (href === '#/' && cur === '#') || (href === '#/cabinet/results' && cur === '#/cabinet'));
   const item = (href, icon, text, sub = false) => h('a', { href, class: 'side-link' + (sub ? ' sub' : '') + (isActive(href) ? ' active' : '') },
     h('span', { class: 'side-ico', 'aria-hidden': 'true' }, icon), h('span', null, text));
   const group = (title, mark, links) => h('div', { class: 'side-group' },
@@ -65,6 +67,7 @@ function renderNav() {
       u && u.role === 'teacher'
         ? [h('div', { class: 'side-head plain' }, 'Мұғалім кабинеті'),
           item('#/cabinet/results', '📊', 'Нәтижелер', true),
+          item('#/cabinet/results?status=pending', '📝', 'Эссе бағалау', true),
           item('#/cabinet/students', '👥', 'Оқушылар', true),
           item('#/cabinet/questions', '✏️', 'Сұрақтар', true)]
         : u ? item('#/cabinet', '👤', 'Менің кабинетім') : item('#/login', '🔑', 'Кіру / Тіркелу')),
@@ -223,6 +226,30 @@ function setRow(set, { practice = true, exam = true } = {}) {
       exam ? h('a', { class: 'btn btn-primary btn-sm', href: `#/test/${encodeURIComponent(set.id)}/exam` }, 'Сынақ тест') : null));
 }
 
+// ҰТО ресми спецификациялары (2026 жылдан қолдану үшін)
+const SPEC = {
+  kz: { url: 'https://testcenter.kz/wp-content/uploads/2025/10/22_%D2%9A%D0%B0%D0%B7%D0%B0%D2%9B%D1%81%D1%82%D0%B0%D0%BD-%D1%82%D0%B0%D1%80%D0%B8%D1%85%D1%8B.pdf',
+    rows: [['Бір дұрыс жауапты', 10, '1'], ['Контекст бойынша (2 мәтін × 5)', 10, '1']], total: '20 тапсырма · 20 ұпай · 40 мин',
+    sections: ['Ежелгі кезең', 'Орта ғасыр кезеңі', 'Жаңа заман', 'ХХ ғасырдың бірінші жартысы', 'XX ғ. екінші жартысы — XXI ғ. басы', 'Мәдениеттің дамуы', 'Контекстік тапсырмалар: құжаттағы тарих, тарихи тұлғалар, карталар мен схемалар'] },
+  world: { url: 'https://testcenter.kz/wp-content/uploads/2025/10/21_%D0%92%D1%81%D0%B5%D0%BC%D0%B8%D1%80%D0%BD%D0%B0%D1%8F-%D0%B8%D1%81%D1%82%D0%BE%D1%80%D0%B8%D1%8F.pdf',
+    rows: [['Бір дұрыс жауапты', 25, '1'], ['Бір контекст бойынша', 5, '1'], ['Бір немесе бірнеше дұрыс жауапты', 5, '2'], ['Сәйкестендіру', 5, '2']], total: '40 тапсырма · 50 ұпай · 80 мин',
+    sections: ['Ежелгі дүние', 'Орта ғасырлар', 'Жаңа заман', 'Қазіргі заман (ХХ–ХХІ ғғ.)', 'Мәдениеттің дамуы', 'Контекстік тапсырмалар: құжаттағы тарих, тарихи тұлғалар, карталар мен схемалар'] },
+};
+function specCard(only) {
+  const one = (k) => h('div', null,
+    h('h3', null, SUBJECTS[k]),
+    h('table', { class: 'table spec-table' },
+      h('thead', null, h('tr', null, h('th', null, 'Тапсырма түрі'), h('th', null, 'Саны'), h('th', null, 'Ұпайы'))),
+      h('tbody', null, SPEC[k].rows.map(([t, n, b]) => h('tr', null, h('td', null, t), h('td', null, n), h('td', null, b))))),
+    h('p', { class: 'small' }, h('b', null, SPEC[k].total)),
+    h('details', { class: 'rubric' }, h('summary', null, 'Мазмұн бөлімдері'), h('ul', null, SPEC[k].sections.map((x) => h('li', null, x)))),
+    h('p', { class: 'small' }, h('a', { href: SPEC[k].url, target: '_blank', rel: 'noopener' }, '📄 Ресми спецификация (testcenter.kz, PDF)')));
+  return h('div', { class: 'card' },
+    h('h2', null, 'ҰБТ-2026 тест спецификациясы'),
+    h('p', { class: 'muted' }, 'Дереккөз: Ұлттық тестілеу орталығы. Қиындық деңгейі: базалық (A) — 50%, орташа (B) — 30%, жоғары (C) — 20%. Бір тапсырмаға орта есеппен 2 минут.'),
+    h('div', { class: only ? '' : 'grid-2' }, (only ? [only] : ['kz', 'world']).map(one)));
+}
+
 function ubtPage(only) {
   const block = (subject, desc) => {
     const sets = UBT_SETS.filter((s) => s.subject === subject).map((s) => fullSet(s.id));
@@ -237,8 +264,9 @@ function ubtPage(only) {
     h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, only ? `ҰБТ · ${SUBJECTS[only]}` : 'Ұлттық бірыңғай тестілеу'), h('h1', null, 'ҰБТ-ға дайындық'))),
     h('div', { class: 'alert alert-info' }, '«Жаттығу» режимінде әр сұрақтан кейін дұрыс жауап пен түсіндірмені көресіз. «Сынақ тест» — таймермен, кеңессіз. Екеуінің де нәтижесі мұғалімге жіберіледі.'),
     h('div', { class: only ? '' : 'grid-2' },
-      only === 'world' ? null : block('kz', 'Формат: 20 тапсырма. 15 бір жауапты және 5 контекстік (тарихи мәтінмен жұмыс). Әр тапсырма — 1 ұпай.'),
-      only === 'kz' ? null : block('world', 'Формат: 40 тапсырма. 25 бір жауапты, 5 контекстік (1 ұпайдан) және 10 бірнеше жауапты (2 ұпайдан). Барлығы 50 ұпай.')),
+      only === 'world' ? null : block('kz', 'ҰТО спецификациясы (2026): 20 тапсырма — 10 бір жауапты және 2 контекст (әрқайсысында 5 тапсырма: құжаттағы тарих, тарихи тұлға). Әр тапсырма — 1 ұпай, 40 минут.'),
+      only === 'kz' ? null : block('world', 'ҰТО спецификациясы (2026): 40 тапсырма — 25 бір жауапты, 1 контекст бойынша 5 тапсырма (1 ұпайдан), 5 бірнеше жауапты және 5 сәйкестендіру (2 ұпайдан). Барлығы 50 ұпай, 80 минут.')),
+    specCard(only),
     h('a', { href: only ? `#/critical/${only}` : '#/critical', class: 'card banner-link' }, h('span', { class: 'feature-icon' }, '🧭'),
       h('div', null, h('h3', null, 'Сыни ойлау тапсырмалары'), h('p', { class: 'muted' }, 'ҰБТ-дағы контекстік тапсырмаларға дайындық: дерекпен жұмыс, хронология, себеп-салдар, факт пен пікір.')))));
 }

@@ -30,33 +30,42 @@ test('әр сұрақтың құрылымы дұрыс', () => {
         assert.ok(isPerm(q.answer, q.items.length), where);
         assert.notDeepEqual(q.answer, q.items.map((_, k) => k), where + ' бастапқы рет жауаппен бірдей болмауы керек');
       } else if (q.type === 'match') {
-        assert.equal(q.left.length, q.right.length, where);
-        assert.ok(isPerm(q.answer, q.left.length), where);
+        assert.ok(q.right.length >= q.left.length, where);
+        assert.equal(q.answer.length, q.left.length, where);
+        assert.equal(new Set(q.answer).size, q.answer.length, where);
+        assert.ok(q.answer.every((v) => Number.isInteger(v) && v >= 0 && v < q.right.length), where);
       } else assert.fail(where + ' белгісіз түр ' + q.type);
       assert.equal(new Set(q.options || []).size, (q.options || []).length, where + ' қайталанған нұсқа');
     }
   }
 });
 
-test('ҰБТ Қазақстан тарихы: 2 нұсқа × 20 тапсырма, 20 ұпай', () => {
-  const kz = UBT_SETS.filter((s) => s.subject === 'kz');
+test('ҰБТ Қазақстан тарихы (ҰТО 2026): 10 бір жауапты + 2 контекст × 5 = 20 ұпай', () => {
+  const kz = UBT_SETS.filter((s) => s.subject === 'kz' && !s.drill);
   assert.equal(kz.length, 2);
   for (const s of kz) {
     assert.equal(s.questions.length, 20);
     assert.equal(maxPoints(s.questions), 20);
-    assert.equal(s.questions.filter((q) => q.source).length, 5);
+    assert.ok(s.questions.every((q) => q.type === 'single'));
+    assert.equal(s.questions.filter((q) => !q.source).length, 10);
+    const sources = s.questions.filter((q) => q.source).map((q) => q.source);
+    assert.equal(sources.length, 10);
+    assert.equal(new Set(sources).size, 2, 'екі түрлі контекст');
+    assert.equal(s.minutes, 40);
   }
 });
 
-test('ҰБТ Дүниежүзі тарихы: 25 + 5 контекст + 10 көп жауапты = 50 ұпай', () => {
+test('ҰБТ Дүниежүзі тарихы (ҰТО 2026): 25 + 5 контекст + 5 көп жауапты + 5 сәйкестендіру = 50 ұпай', () => {
   const w = UBT_SETS.filter((s) => s.subject === 'world');
   assert.equal(w.length, 1);
   const qs = w[0].questions;
   assert.equal(qs.length, 40);
   assert.equal(qs.filter((q) => q.type === 'single' && !q.source).length, 25);
   assert.equal(qs.filter((q) => q.source).length, 5);
-  assert.equal(qs.filter((q) => q.type === 'multi').length, 10);
+  assert.equal(qs.filter((q) => q.type === 'multi').length, 5);
+  assert.equal(qs.filter((q) => q.type === 'match').length, 5);
   assert.equal(maxPoints(qs), 50);
+  assert.equal(w[0].minutes, 80);
 });
 
 test('сыни ойлау: 2 жиынтық × 10', () => {

@@ -70,6 +70,7 @@ await shot(p1, '10-chronology');
 await p1.click('#sidebar a[href="#/ubt/kz"]');
 await p1.waitForSelector('.subject-card');
 assert.equal(await p1.locator('.subject-card').count(), 1, 'тек Қазақстан тарихы');
+assert.match(await p1.textContent('.spec-table'), /Бір дұрыс жауапты\s*10/);
 
 // ── 2. Логин валидациясы
 await register(p1, { name: 'Нұрланов Асқар', cls: '9 Ә', login: 'Асқар' });
@@ -91,7 +92,7 @@ await p1.locator('.option').nth(0).click({ force: true }).catch(() => {});
 assert.ok(await p1.isVisible('.feedback.ok'), 'тексерілген жауап өзгермеуі керек');
 await shot(p1, '02-practice');
 await p1.click('text=Келесі →');
-await p1.locator('.option').nth(0).click();              // 2-сұрақ: қате (дұрысы Есік)
+await p1.locator('.option').nth(1).click();              // 2-сұрақ: қате (дұрысы 552 жыл)
 await p1.click('text=Тексеру');
 await p1.waitForSelector('.feedback.bad');
 await p1.click('.runner-meta .btn-primary');
