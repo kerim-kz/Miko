@@ -2,7 +2,7 @@
 
 Қазақстан тарихы және Дүниежүзі тарихы бойынша оқу платформасы: ҰБТ-ға дайындық, сыни ойлау тапсырмалары, БЖБ/ТЖБ (5–11 сынып), таймерлі сынақ тест, оқушы мен мұғалім кабинеті.
 
-- Сайт: https://kerim-kz.github.io/Miko/
+- Сайт: https://tarikhordasy.kz (бұрынғы сілтеме https://kerim-kz.github.io/Miko/ осында бағыттайды)
 - Баптау нұсқаулығы: [SETUP.md](SETUP.md)
 - Деректер: Firebase Auth + Firestore, қауіпсіздік ережелері — [firestore.rules](firestore.rules)
 - Сұрақтар базасы: [js/data/](js/data/)
