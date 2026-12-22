@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ALL_SETS, UBT_SETS, CRITICAL_SETS, SCHOOL_SETS, OLYMPIAD_SETS, OLYMPIAD_PENDING, CHRONO_SETS, METHOD_SETS, getSet } from '../../js/data/index.js';
+import { ALL_SETS, UBT_SETS, CRITICAL_SETS, SCHOOL_SETS, OLYMPIAD_SETS, OLYMPIAD_PENDING, CHRONO_SETS, METHOD_SETS, UBT_BANK_SETS, PREP_SETS, PREP_ESSAY_SETS, ANALYSIS_SETS, getSet } from '../../js/data/index.js';
 import { GROUPS, levelFor } from '../../js/data/methods.js';
 import { CHRONOLOGY } from '../../js/data/chronology.js';
 import { maxPoints } from '../../js/scoring.js';
@@ -15,16 +15,19 @@ test('әр сұрақтың құрылымы дұрыс', () => {
       assert.ok(q.q && q.q.length > 5, where + ' мәтін');
       if (q.type !== 'essay' && q.type !== 'table') assert.ok(q.explain && q.explain.length > 5, where + ' түсіндірме');
       if (q.type === 'single') {
-        const n = set.section === 'olympiad' ? 5 : 4;
+        const n = set.section === 'olympiad' && !set.prep ? 5 : 4;
         assert.equal(q.options.length, n, where);
         assert.ok(Number.isInteger(q.answer) && q.answer >= 0 && q.answer < n, where);
       } else if (q.type === 'essay') {
-        assert.equal(q.max, 10, where);
-        assert.equal(q.criteria.reduce((a, c) => a + c.max, 0), 10, where + ' критерийлер 3+3+4');
+        const emax = set.prep ? 20 : 10;
+        assert.equal(q.max, emax, where);
+        assert.equal(q.criteria.reduce((a, c) => a + c.max, 0), emax, where + ' критерийлер');
         assert.ok(q.topic, where);
       } else if (q.type === 'table') {
-        assert.equal(q.max, 10, where);
-        assert.equal(q.criteria.reduce((a, c) => a + c.max, 0), 10, where + ' рубрика 10 ұпай');
+        const tmax = q.analysis ? 4 : 10;
+        assert.equal(q.max, tmax, where);
+        assert.equal(q.criteria.reduce((a, c) => a + c.max, 0), tmax, where + ' рубрика');
+        if (q.sample) assert.equal(q.sample.length, q.rowLabels.length, where + ' үлгі жолдары');
         assert.ok(q.columns.length >= 2, where);
         if (q.rowLabels) assert.ok(q.rowLabels.length >= 2, where + ' жол атаулары');
         else assert.ok(q.rows >= 2 && q.rows <= 10, where + ' жол саны');
@@ -178,4 +181,57 @@ test('хронология: 100 дата, кезеңдер толық, жатт�
       }
     }
   }
+});
+
+test('ҰБТ жаттығу жинағы: 30 нұсқа × 20 сұрақ, A/B/C = 10/6/4, 2 контекст × 5', () => {
+  assert.equal(UBT_BANK_SETS.length, 30);
+  const seen = new Set();
+  for (const s of UBT_BANK_SETS) {
+    const qs = s.questions;
+    assert.equal(qs.length, 20, s.id);
+    assert.equal(maxPoints(qs), 20, s.id);
+    assert.equal(s.minutes, 40);
+    assert.deepEqual(['A', 'B', 'C'].map((l) => qs.filter((q) => q.level === l).length), [10, 6, 4], s.id);
+    assert.equal(qs.filter((q) => !q.source).length, 10, s.id);
+    assert.equal(new Set(qs.filter((q) => q.source).map((q) => q.source)).size, 2, s.id);
+    for (const q of qs) { assert.ok(!seen.has(q.id)); seen.add(q.id); }
+  }
+  // кілт қағаз жинақпен бірдей: 1-нұсқа 1–3-сұрақтар A, C, D
+  assert.deepEqual(UBT_BANK_SETS[0].questions.slice(0, 3).map((q) => 'ABCD'[q.answer]), ['A', 'C', 'D']);
+});
+
+test('олимпиадаға дайындық: 5–11 × 6 нұсқа × 30 сұрақ = 50 балл; 9–11 эсселері 20 балл', () => {
+  assert.equal(PREP_SETS.length, 42);
+  for (let g = 5; g <= 11; g++) {
+    const vs = PREP_SETS.filter((s) => s.grade === g);
+    assert.equal(vs.length, 6, 'grade ' + g);
+    for (const s of vs) {
+      assert.equal(s.questions.length, 30, s.id);
+      assert.equal(maxPoints(s.questions), 50, s.id);
+      assert.deepEqual(s.questions.map((q) => q.points), [...Array(15).fill(1), ...Array(10).fill(2), ...Array(5).fill(3)], s.id);
+      assert.equal(s.minutes, g <= 6 ? 60 : 70);
+      for (const q of s.questions) {
+        assert.ok(getSet(q.an), `${s.id}: ${q.an} талдау тапсырмасы бар`);
+        assert.equal(getSet(q.an).grade, g);
+      }
+    }
+    assert.equal(PREP_ESSAY_SETS.filter((s) => s.grade === g).length, g >= 9 ? 5 : 0, 'essays ' + g);
+  }
+  for (const s of PREP_ESSAY_SETS) { assert.equal(maxPoints(s.questions), 20); assert.ok(s.guide.evidence && s.guide.mistakes); }
+});
+
+test('қателерді талдау: 5–11 × 50 тапсырма, 4 балл, үлгі және тірек сұрақтар', () => {
+  assert.equal(ANALYSIS_SETS.length, 350);
+  for (let g = 5; g <= 11; g++) assert.deepEqual(ANALYSIS_SETS.filter((s) => s.grade === g).map((s) => s.n), Array.from({ length: 50 }, (_, i) => i + 1));
+  for (const s of ANALYSIS_SETS) {
+    assert.equal(s.section, 'critical');
+    assert.equal(maxPoints(s.questions), 4);
+    assert.ok(s.refs.length >= 2 && s.refs.every(([v, n]) => v >= 1 && v <= 6 && n >= 1 && n <= 30), s.id);
+    assert.ok(s.questions[0].source.length > 10, s.id);
+  }
+});
+
+test('id бірегей', () => {
+  const ids = ALL_SETS.map((s) => s.id);
+  assert.equal(new Set(ids).size, ids.length);
 });

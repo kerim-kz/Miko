@@ -10,6 +10,8 @@ const TYPE_HINT = {
   essay: 'Тарихи шығарма (эссе) түрінде жазыңыз: ресми тарихнама тұжырымдарымен қатар өз ұстанымыңызды дәлелдеңіз. Жұмысты мұғалім төмендегі критерийлер бойынша бағалайды.',
   table: 'Жауап кестесін толтырып, соңындағы қорытынды сұраққа жауап беріңіз. Жұмысты мұғалім төмендегі критерийлер бойынша бағалайды.',
 };
+// Тапсырма деңгейлері: ҰБТ жинағында A/B/C, олимпиадаға дайындықта I/II/III
+export const LEVEL_LABEL = { A: 'A · базалық', B: 'B · орташа', C: 'C · жоғары', I: 'I деңгей', II: 'II деңгей', III: 'III деңгей' };
 const CELL_LIMIT = 1500;
 const FIELD_LIMIT = 4000;
 
@@ -31,6 +33,7 @@ export function tableRecord(q, a) {
     rows: t.cells.map((r, i) => ({ label: q.rowLabels ? q.rowLabels[i] : String(i + 1), cells: cols.map((_, k) => (r[k] || '').trim()) })),
     post: q.post.map((label, i) => ({ label, text: (t.post[i] || '').trim() })),
     reflect: { label: q.reflect, text: (t.reflect || '').trim() },
+    ...(q.sample ? { sample: q.sample } : {}),
   };
 }
 const ESSAY_LIMIT = 12000;
@@ -138,7 +141,10 @@ export function runTest(root, { set, mode, user, onSubmit }) {
     clear(cardEl);
     cardEl.appendChild(h('div', { class: 'q-top' },
       h('span', { class: 'q-num' }, `${i + 1} / ${qs.length}`),
-      h('span', { class: 'q-points' }, `${questionMax(q)} ұпай`)));
+      h('span', { class: 'q-points' },
+        q.world ? h('span', { class: 'pill pill-world' }, 'Дүниежүзі тарихы') : null,
+        q.level ? h('span', { class: 'pill' }, LEVEL_LABEL[q.level] || q.level) : null,
+        `${questionMax(q)} ұпай`)));
     if (q.topic) cardEl.appendChild(h('blockquote', { class: 'source' }, h('div', { class: 'source-label' }, '🖋 Тақырып'), q.topic));
     if (q.source) cardEl.appendChild(h('blockquote', { class: 'source' }, h('div', { class: 'source-label' }, '📜 Тарихи дерек / мәтін'), q.source));
     cardEl.appendChild(h('p', { class: 'q-text' }, q.q));
@@ -232,8 +238,11 @@ export function runTest(root, { set, mode, user, onSubmit }) {
     const level = levelFor(user.className);
     const head = q.rowLabels ? q.columns : ['№', ...q.columns];
     return h('div', { class: 'method' },
-      level ? h('div', { class: 'alert alert-info small' }, h('b', null, `Сенің деңгейің (${level.title}): `), level.text) : null,
-      h('p', { class: 'muted small' }, 'Орындау реті: ', STEPS),
+      q.analysis
+        ? [h('div', { class: 'alert alert-info small' }, 'Әр қадамға жауабыңды жаз. Тапсырған соң мұғалім жинағындағы толтырылған үлгі ашылады: өз жауабыңмен салыстырып, қатеңді тап.'),
+          q.note ? h('p', { class: 'muted small' }, '🗺 ', q.note) : null]
+        : [level ? h('div', { class: 'alert alert-info small' }, h('b', null, `Сенің деңгейің (${level.title}): `), level.text) : null,
+          h('p', { class: 'muted small' }, 'Орындау реті: ', STEPS)],
       q.note ? h('p', { class: 'muted small' }, '⚠️ ', q.note) : null,
       q.pre.map((label, i) => field(label, t.pre[i], (v) => { t.pre[i] = v; })),
       h('div', { class: 'table-wrap' }, h('table', { class: 'table method-table' },
@@ -269,6 +278,7 @@ export function runTest(root, { set, mode, user, onSubmit }) {
       items: qs.map((q, i) => ({
         n: i + 1, type: q.type, q: q.q, source: q.source || '', given: answerText(q, st.answers[i]), correct: answerText(q, q.answer),
         points: details[i].points, max: details[i].max, explain: q.explain || '',
+        ...(q.level ? { level: q.level } : {}), ...(q.an ? { an: q.an } : {}),
         ...(isManual(q) ? { topic: q.topic || '', criteria: (q.criteria || []).map((c) => ({ t: c.t, max: c.max })) } : {}),
         ...(q.type === 'table' ? { table: tableRecord(q, st.answers[i]) } : {}),
       })),

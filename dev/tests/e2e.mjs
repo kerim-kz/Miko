@@ -178,7 +178,7 @@ assert.ok((await p1.locator('.review-item').count()) < 10);
 // ── 5б. Олимпиада: 10-сынып тесті (жаттығу), 9-сынып 2-тур және 11-сынып жабық
 await go(p1, '#/olympiad');
 await p1.waitForSelector('.olymp-card');
-assert.equal(await p1.locator('.olymp-card').count(), 4);
+assert.equal(await p1.locator('.olymp-card').count(), 6, 'дайындық жинағы (тест + эссе) + 4 ресми');
 assert.equal(await p1.locator('.olymp-card.is-locked').count(), 1, '11-сынып кілт келгенше жабық');
 await shot(p1, '11-olympiad');
 await go(p1, '#/test/olymp-kz-10-r2/practice');
@@ -402,6 +402,86 @@ if (!fb) {
   await p3.waitForSelector('text=Ескі Оқушы');
   assert.equal(await p3.locator('.table tbody tr').count(), 5, 'ескі оқушының нәтижесі де мұғалімге көрінді');
 }
+
+// ── 11. Жаңа жинақтар: жеке оқушы (басқа сценарийлердің нәтиже санына әсер етпеу үшін)
+const p4 = fb ? await newPage() : p3; // демода бір браузер контексі (localStorage ортақ)
+if (!fb) await logout(p4);
+await register(p4, { name: 'Серікова Аружан', classCode, login: 'aruzhan' });
+await p4.waitForSelector('text=Оқушы · 9 Ә');
+// ── 11. Олимпиадаға дайындық жинағы: сынып таңдау, салмақты балл, деңгейлер, «Қатені талдау» сілтемесі
+await go(p4, '#/olympiad');
+await p4.waitForSelector('#prep .variant');
+assert.equal(await p4.locator('#prep .variant').count(), 6);
+await p4.click('#prep .chip:has-text("5-сынып")');
+assert.match(await p4.textContent('#prep'), /5-сынып|Ежелгі Қазақстан/);
+assert.match(await p4.textContent('#prep'), /Эссе нұсқалары 9–11/);
+await shot(p4, '13-prep');
+const prep = getSet('olp-5-1');
+await go(p4, '#/test/olp-5-1/exam');
+await p4.waitForSelector('.q-card');
+assert.match(await p4.textContent('.q-points'), /I деңгей.*1 ұпай/);
+assert.equal(await p4.locator('.option').count(), 4, 'A–D');
+await p4.locator('.option').nth(prep.questions[0].answer).click();                // 1-сұрақ: дұрыс (1 балл)
+await p4.locator('.q-cell').nth(25).click();
+assert.match(await p4.textContent('.q-points'), /III деңгей.*3 ұпай/);
+await p4.locator('.option').nth(prep.questions[25].answer).click();              // 26-сұрақ: дұрыс (3 балл)
+await p4.locator('.q-cell').nth(26).click();
+await p4.locator('.option').nth((prep.questions[26].answer + 1) % 4).click();    // 27-сұрақ: қате
+await p4.click('.runner-meta .btn-primary');
+await confirmModal(p4);
+await p4.waitForSelector('.result-hero');
+assert.match(await p4.textContent('.score'), /4\s*\/\s*50/);
+assert.equal(await p4.locator('.level-cell').count(), 3, 'I/II/III деңгей');
+assert.match(await p4.textContent('.level-summary'), /3 \/ 15/);
+await p4.check('.switch input');
+const link = p4.locator('.an-link').first();
+assert.match(await link.textContent(), /Қатені талдау/);
+await shot(p4, '14-prep-result');
+const anHref = await link.getAttribute('href');
+assert.match(anHref, /an-5-\d+/);
+
+// ── 11б. Қателерді талдау: кестені толтыру → «күтуде» → үлгі бағаны
+await p4.goto(base + anHref); await p4.waitForSelector('.method-table');
+const an = getSet(decodeURIComponent(anHref.split('/')[2]));
+assert.equal(await p4.locator('.method-table tbody tr').count(), an.questions[0].rowLabels.length);
+await p4.locator('.method-table textarea').first().fill('Менің талдауым: дерек бойынша қорытынды.');
+await p4.click('.runner-meta .btn-primary');
+await confirmModal(p4);
+await p4.waitForSelector('.result-hero');
+assert.match(await p4.textContent('.score'), /—\s*\/\s*4/);
+assert.match(await p4.textContent('.method-table thead'), /Толтырылған үлгі/);
+assert.match(await p4.textContent('.sample-cell'), new RegExp(an.questions[0].sample[0].slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+await go(p4, '#/critical/kz');
+await p4.waitForSelector('#analysis .an-row');
+assert.equal(await p4.locator('#analysis .an-row').count(), 50);
+await p4.click('#analysis .chip:has-text("5-сынып")');
+await p4.waitForSelector(`#analysis .an-row[data-set="${an.id}"].is-done`); // тапсырылған талдау белгіленді
+await p4.fill('#analysis .search', 'SWOT');
+assert.ok(await p4.locator('#analysis .an-row').count() >= 1 && await p4.locator('#analysis .an-row').count() < 50);
+await shot(p4, '15-analysis');
+
+// ── 11в. ҰБТ жаттығу жинағы: 30 нұсқа, автоматты тексеру, A/B/C
+await go(p4, '#/ubt/kz');
+await p4.waitForSelector('#ubt-bank .variant');
+assert.equal(await p4.locator('#ubt-bank .variant').count(), 30);
+assert.ok(await p4.isVisible('#auto-check'));
+const b1 = getSet('ubt-kz-bank-1');
+await go(p4, '#/test/ubt-kz-bank-1/practice');
+await p4.waitForSelector('.q-card');
+assert.match(await p4.textContent('.q-points'), /A · базалық/);
+await p4.locator('.option').nth(b1.questions[0].answer).click(); await p4.click('text=Тексеру');
+await p4.waitForSelector('.feedback.ok');
+await p4.click('.runner-meta .btn-primary');
+await confirmModal(p4);
+await p4.waitForSelector('.result-hero');
+assert.match(await p4.textContent('.score'), /1\s*\/\s*20/);
+assert.equal(await p4.locator('.level-cell').count(), 3, 'A/B/C');
+await go(p4, '#/ubt/kz');
+await p4.waitForSelector('#ubt-bank .variant.is-done');
+assert.match(await p4.textContent('#ubt-bank .variant.is-done'), /5%/);
+await shot(p4, '16-ubt-bank');
+await noJunk(p4, 'ubt-bank');
+
 
 // ── 10. Мобильді көрініс
 const m = await newPage(390, 844);

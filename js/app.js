@@ -3,7 +3,12 @@ import { createStore, LOGIN_RE, normalizeCode } from './store.js';
 import { h, add, clear, toast, fmtDate, fmtDuration, pct, levelClass } from './ui.js';
 import { runTest } from './runner.js';
 import { renderTeacher, describeSetId, testKindLabel, MODE_LABEL, isPending, avgPct } from './teacher.js';
-import { SUBJECTS, KINDS, GRADES, UBT_SETS, CRITICAL_SETS, OLYMPIAD_SETS, OLYMPIAD_PENDING, CHRONO_SETS, METHOD_SETS, ALL_SETS, getSet, schoolSetId } from './data/index.js';
+import { SUBJECTS, KINDS, GRADES, UBT_SETS, CRITICAL_SETS, OLYMPIAD_SETS, OLYMPIAD_PENDING, CHRONO_SETS, METHOD_SETS, ALL_SETS, getSet, schoolSetId,
+  UBT_BANK_SETS, PREP_SETS, PREP_ESSAY_SETS, ANALYSIS_SETS } from './data/index.js';
+import { PREP_GRADES, PREP_CONTENT, PREP_LEVELS, PREP_NOTE, PREP_ESSAY_CRITERIA } from './data/olymp-prep.js';
+import { ANALYSIS_RUBRIC } from './data/analysis.js';
+import { UBT_BANK_NOTE } from './data/ubt-bank.js';
+import { LEVEL_LABEL } from './runner.js';
 import { GROUPS, LEVELS, STEPS, CRITICAL_RUBRIC, CREATIVE_RUBRIC } from './data/methods.js';
 import { CHRONOLOGY, ERAS } from './data/chronology.js';
 import { ESSAY_CRITERIA } from './data/olympiad.js';
@@ -11,7 +16,7 @@ import { maxPoints } from './scoring.js';
 
 const view = document.getElementById('view');
 const nav = document.getElementById('nav');
-const state = { store: null, user: undefined, extra: [], dispose: null, schoolSubject: 'kz', schoolGrade: 9 };
+const state = { store: null, user: undefined, extra: [], dispose: null, schoolSubject: 'kz', schoolGrade: 9, prepGrade: 9, anGrade: 9 };
 
 // ───────── Сұрақтарды біріктіру (бастапқы база + мұғалім қосқан) ─────────
 function normalizeExtra(q) {
@@ -156,11 +161,11 @@ function home() {
           h('div', null, h('b', null, '2'), h('span', null, 'пән'))))),
     h('section', { class: 'container' },
       h('div', { class: 'features' },
-        card('#/ubt', '🎓', 'ҰБТ', 'Қазақстан тарихы (20 тапсырма) және Дүниежүзі тарихы (бейіндік, 40 тапсырма) ресми форматында.'),
-        card('#/critical', '🧭', 'Сыни ойлау', 'Хронология, сәйкестендіру, тарихи дерекпен жұмыс, факт пен пікірді ажырату.'),
+        card('#/ubt', '🎓', 'ҰБТ', 'ҰТО форматында: Қазақстан тарихы бойынша 30 нұсқалық жаттығу жинағы және Дүниежүзі тарихы. Жауаптар автоматты тексеріледі.'),
+        card('#/critical', '🧭', 'Сыни ойлау', 'Дерекпен жұмыс, факт пен пікір және «Қателерді талдау»: 5–11-сыныптарға 50 тәсілмен талдау тапсырмалары.'),
         card('#/school', '📘', 'БЖБ / ТЖБ', '5–11 сыныптарға арналған бөлім және тоқсан бойынша жиынтық бағалау үлгілері.'),
         card('#/trial', '⏱', 'Сынақ тест', 'Таймермен, кеңессіз, нақты емтихан жағдайында. Нәтиже мұғалімге автоматты түрде жіберіледі.'),
-        card('#/olympiad', '🏆', 'Олимпиада', 'Республикалық олимпиада тапсырмалары: 9-сынып эссесі (мұғалім бағалайды) және 9–11-сынып тесттері.'),
+        card('#/olympiad', '🏆', 'Олимпиада', '5–11-сыныптарға дайындық жинағы: 42 тест нұсқасы автоматты тексеріледі, 9–11-сынып эсселерін мұғалім бағалайды.'),
         card('#/chronology', '📅', '100 дата', 'Қазақстан тарихының маңызды даталары кезең бойынша және оларды жаттауға арналған жаттығулар.'),
         card('#/methods', '🧠', 'Ойлау әдістері', 'SWOT, ПОПС, Фишбоун, INSERT, SCAMPER және тағы басқа 30 әдіс: кестені толтырып, мұғалімге бағалауға жібер.')),
       h('div', { class: 'how card' },
@@ -283,6 +288,36 @@ function methodsPage() {
 }
 
 // ───────── Тест тізімдері ─────────
+// Нұсқа тақтасы: көп нұсқалы жинақтарға (ҰБТ жинағы, олимпиадаға дайындық)
+const testHref = (id, mode) => `#/test/${encodeURIComponent(id)}/${mode}`;
+function variantTile(set, label) {
+  return h('div', { class: 'variant', 'data-set': set.id },
+    h('div', { class: 'variant-top' }, h('b', null, label), h('span', { class: 'variant-best' })),
+    h('div', { class: 'variant-actions' },
+      h('a', { class: 'btn btn-ghost btn-xs', href: testHref(set.id, 'practice') }, 'Жаттығу'),
+      h('a', { class: 'btn btn-primary btn-xs', href: testHref(set.id, 'exam') }, 'Сынақ')));
+}
+// Оқушы тапсырған жинақтарды белгілейді: ең жақсы нәтиже немесе «бағалануда»
+async function markDone(root) {
+  if (!state.user || state.user.role !== 'student') return;
+  let rs = [];
+  try { rs = await state.store.myResults(); } catch { return; }
+  const best = new Map();
+  for (const r of rs) {
+    const cur = best.get(r.setId);
+    const v = isPending(r) ? -1 : pct(r.score, r.max);
+    if (cur == null || v > cur) best.set(r.setId, v);
+  }
+  root.querySelectorAll('[data-set]').forEach((el) => {
+    const v = best.get(el.dataset.set);
+    const slot = el.querySelector('.variant-best');
+    if (v == null || !slot) return;
+    el.classList.add('is-done');
+    slot.className = `variant-best badge ${v < 0 ? 'pending' : levelClass(v)}`;
+    slot.textContent = v < 0 ? '⏳' : `${v}%`;
+    slot.title = v < 0 ? 'Мұғалім бағалауын күтуде' : 'Ең жақсы нәтижең';
+  });
+}
 function setRow(set, { practice = true, exam = true } = {}) {
   return h('div', { class: 'set-row' },
     h('div', { class: 'set-info' },
@@ -327,15 +362,40 @@ function ubtPage(only) {
       sets.map((s) => setRow(s)),
       extra ? setRow(extra, { exam: false }) : null);
   };
-  page(h('section', { class: 'container' },
+  page(h('section', { class: 'container', id: 'ubt-page' },
     h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, only ? `ҰБТ · ${SUBJECTS[only]}` : 'Ұлттық бірыңғай тестілеу'), h('h1', null, 'ҰБТ-ға дайындық'))),
     h('div', { class: 'alert alert-info' }, '«Жаттығу» режимінде әр сұрақтан кейін дұрыс жауап пен түсіндірмені көресіз. «Сынақ тест» — таймермен, кеңессіз. Екеуінің де нәтижесі мұғалімге жіберіледі.'),
     h('div', { class: only ? '' : 'grid-2' },
       only === 'world' ? null : block('kz', 'ҰТО спецификациясы (2026): 20 тапсырма — 10 бір жауапты және 2 контекст (әрқайсысында 5 тапсырма: құжаттағы тарих, тарихи тұлға). Әр тапсырма — 1 ұпай, 40 минут.'),
       only === 'kz' ? null : block('world', 'ҰТО спецификациясы (2026): 40 тапсырма — 25 бір жауапты, 1 контекст бойынша 5 тапсырма (1 ұпайдан), 5 бірнеше жауапты және 5 сәйкестендіру (2 ұпайдан). Барлығы 50 ұпай, 80 минут.')),
+    only === 'world' ? null : bankCard(),
+    autoCheckCard(),
     specCard(only),
     h('a', { href: only ? `#/critical/${only}` : '#/critical', class: 'card banner-link' }, h('span', { class: 'feature-icon' }, '🧭'),
       h('div', null, h('h3', null, 'Сыни ойлау тапсырмалары'), h('p', { class: 'muted' }, 'ҰБТ-дағы контекстік тапсырмаларға дайындық: дерекпен жұмыс, хронология, себеп-салдар, факт пен пікір.')))));
+  markDone(view);
+}
+
+// ҰБТ жаттығу жинағы: Қазақстан тарихы, 30 нұсқа
+function bankCard() {
+  return h('div', { class: 'card', id: 'ubt-bank' },
+    h('div', { class: 'subject-head' }, h('h2', null, 'Қазақстан тарихы · жаттығу жинағы'), h('span', { class: 'pill' }, `${UBT_BANK_SETS.length} нұсқа · ${UBT_BANK_SETS.length * 20} сұрақ`)),
+    h('p', { class: 'muted' }, 'Әр нұсқа ҰБТ форматында: 20 сұрақ — 10 жеке сұрақ және 2 контекст (5 сұрақтан). Деңгейлер: A — 10, B — 6, C — 4. Әр дұрыс жауап — 1 ұпай, 40 минут. Хронология мен дерекпен жұмыс — «100 дата» кестесі негізінде.'),
+    h('div', { class: 'variant-grid' }, UBT_BANK_SETS.map((s) => variantTile(s, `${s.n}-нұсқа`))),
+    h('p', { class: 'muted small' }, 'ℹ️ ', UBT_BANK_NOTE));
+}
+
+// Автоматты тексеру және бағалау: оқушы мен мұғалімге түсіндірме
+function autoCheckCard() {
+  const step = (icon, title, text) => h('li', null, h('span', { class: 'ac-ico' }, icon), h('div', null, h('b', null, title), h('p', { class: 'muted small' }, text)));
+  return h('div', { class: 'card', id: 'auto-check' },
+    h('h2', null, '✅ Автоматты тексеру және бағалау'),
+    h('ol', { class: 'ac-steps' },
+      step('✍️', 'Жауап бересің', '«Жаттығу» режимінде әр сұрақтан кейін бірден тексеріледі. «Сынақ тест» режимінде — таймермен, тапсырған соң.'),
+      step('⚙️', 'Жүйе кілтпен салыстырады', 'Бір дұрыс жауапты — 1 ұпай. Бірнеше жауапты және сәйкестендіру — 2 ұпай (бір қате болса — 1 ұпай). Ұпай мен пайыз бірден есептеледі.'),
+      step('📊', 'Қатеңді талдайсың', 'Нәтиже бетінде: жалпы ұпай, A/B/C деңгейлері бойынша нәтиже, әр сұрақтың дұрыс жауабы мен түсіндірмесі. «Тек қателерді көрсету» сүзгісі бар.'),
+      step('👩‍🏫', 'Мұғалім көреді', 'Нәтиже мұғалім кабинетіне өзі түседі: сынып, бөлім, режим бойынша сүзгі және Excel-ге жүктеу.')),
+    h('p', { class: 'muted small' }, 'Тапсырған нұсқаларыңда ең жақсы нәтижең көрсетіледі. Бір нұсқаны бірнеше рет тапсыруға болады.'));
 }
 
 function criticalPage(only) {
@@ -343,7 +403,40 @@ function criticalPage(only) {
   page(h('section', { class: 'container' },
     h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, only ? `Сыни ойлау · ${SUBJECTS[only]}` : 'ҰБТ · Контекстік тапсырмалар'), h('h1', null, 'Сыни ойлау тапсырмалары'))),
     h('div', { class: 'type-grid' }, types.map(([i, t, d]) => h('div', { class: 'type-card' }, h('span', null, i), h('b', null, t), h('p', { class: 'muted small' }, d)))),
-    h('div', { class: only ? '' : 'grid-2' }, CRITICAL_SETS.filter((s) => !only || s.subject === only).map((s) => h('div', { class: 'card' }, h('h2', null, SUBJECTS[s.subject]), setRow(fullSet(s.id)))))));
+    h('div', { class: only ? '' : 'grid-2' }, CRITICAL_SETS.filter((s) => !only || s.subject === only).map((s) => h('div', { class: 'card' }, h('h2', null, SUBJECTS[s.subject]), setRow(fullSet(s.id))))),
+    only === 'world' ? null : analysisBlock()));
+}
+
+// Қателерді талдау: 5–11-сыныптар, әр сыныпқа 50 тәсіл
+function analysisBlock() {
+  const box = h('div', { id: 'analysis' });
+  let query = '';
+  const list = h('div', { class: 'an-list' });
+  const countEl = h('span', { class: 'muted small' });
+  const drawList = () => {
+    const q = query.trim().toLowerCase();
+    const sets = ANALYSIS_SETS.filter((s) => s.grade === state.anGrade && (!q || `${s.n} ${s.method} ${s.topic}`.toLowerCase().includes(q)));
+    countEl.textContent = `${sets.length} тапсырма`;
+    add(clear(list), sets.length ? sets.map((s) => h('a', { class: 'an-row', href: testHref(s.id, 'practice'), 'data-set': s.id },
+      h('span', { class: 'an-num' }, s.n),
+      h('span', { class: 'an-body' }, h('b', null, s.method), h('span', { class: 'muted small' }, s.topic),
+        h('span', { class: 'muted small an-refs' }, 'Тірек сұрақтар: ', s.refs.map(([v, n]) => `${v}-нұсқа ${n}-сұрақ`).join('; '))),
+      h('span', { class: 'variant-best' }),
+      h('span', { class: 'btn btn-ghost btn-xs' }, 'Орындау'))) : h('p', { class: 'empty' }, 'Ештеңе табылмады.'));
+    markDone(list);
+  };
+  const draw = () => add(clear(box),
+    h('h2', { class: 'section-title' }, 'Қателерді талдау · 50 тәсілмен талдау', h('span', { class: 'pill pill-bjb' }, '5–11-сыныптар')),
+    h('p', { class: 'muted' }, 'Әр тапсырма олимпиадаға дайындық жинағының нақты сұрақтарына негізделген (тірек сұрақтар көрсетілген). Тапсырманы оқы → тірек мәтінмен жұмыс істе → талдау кестесін толтыр → тапсырған соң толтырылған үлгімен салыстырып, қатеңді тап. Олимпиада тестінде қате жіберсең, нәтиже бетінде сол сұраққа сәйкес талдау тапсырмасы ұсынылады.'),
+    h('div', { class: 'toolbar' },
+      h('div', { class: 'chips' }, PREP_GRADES.map((g) => h('button', { class: 'chip' + (g === state.anGrade ? ' active' : ''), onclick: () => { state.anGrade = g; draw(); drawList(); } }, `${g}-сынып`))),
+      h('input', { type: 'search', class: 'search', placeholder: 'Тәсіл немесе тақырып (мысалы: SWOT, Абылай)', 'aria-label': 'Талдау тапсырмасын іздеу', value: query, oninput: (e) => { query = e.target.value; drawList(); } }),
+      countEl),
+    h('details', { class: 'rubric' }, h('summary', null, `Бағалау: ${ANALYSIS_RUBRIC.length} критерий × 1 балл = ${ANALYSIS_RUBRIC.length} балл (мұғалім бағалайды)`),
+      h('ol', null, ANALYSIS_RUBRIC.map((c) => h('li', null, c.t)))),
+    list);
+  draw(); drawList();
+  return box;
 }
 
 function schoolPage(subjectParam, kindParam) {
@@ -449,13 +542,64 @@ function olympiadPage() {
   const essays = OLYMPIAD_SETS.filter((s) => s.essay);
   const tests = [...OLYMPIAD_SETS.filter((s) => !s.essay).map((s) => [s, true]), ...OLYMPIAD_PENDING.map((s) => [s, false])].sort((a, b) => a[0].grade - b[0].grade);
   page(h('section', { class: 'container' },
-    h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Қазақстан тарихы · Республикалық олимпиада'), h('h1', null, 'Олимпиадаға дайындық'))),
-    h('div', { class: 'alert alert-info' }, 'Олимпиада екі турдан тұрады: 1-тур — жазбаша жұмыс (тарихи эссе), 2-тур — тест. Эссені мұғалім критерийлер бойынша бағалайды, тест автоматты тексеріледі. Барлық нәтиже мұғалім кабинетіне түседі.'),
-    h('h2', { class: 'section-title' }, '1-тур · Жазбаша жұмыс'),
+    h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Қазақстан тарихы · Дүниежүзі тарихы'), h('h1', null, 'Олимпиадаға дайындық'))),
+    h('div', { class: 'alert alert-info' }, 'Тест тапсырған соң жауаптар автоматты тексеріледі: ұпай, деңгейлер бойынша нәтиже және әр сұрақтың негіздемесі бірден шығады. Эссені мұғалім критерийлер бойынша бағалайды. Барлық нәтиже мұғалім кабинетіне түседі.'),
+    prepBlock(isTeacher),
+    h('h2', { class: 'section-title' }, 'Республикалық олимпиада тапсырмалары', h('span', { class: 'pill pill-tjb' }, '9–11-сыныптар')),
+    h('h3', null, '1-тур · Жазбаша жұмыс'),
     essays.map(essayCard),
-    h('h2', { class: 'section-title' }, '2-тур · Тест'),
+    h('h3', null, '2-тур · Тест'),
     h('div', { class: 'grid-2' }, tests.map(([s, ready]) => testCard(s, ready)))));
 }
+
+// Олимпиадаға дайындық жинағы: 5–11-сыныптар, 6 тест нұсқасы (автоматты тексеріледі) + 9–11 эсселері
+function prepBlock(isTeacher) {
+  const box = h('div', { id: 'prep' });
+  const draw = () => {
+    const g = state.prepGrade;
+    const tests = PREP_SETS.filter((s) => s.grade === g);
+    const essays = PREP_ESSAY_SETS.filter((s) => s.grade === g);
+    const max = tests.length ? maxPoints(tests[0].questions) : 0;
+    const world = tests.length ? tests[0].questions.filter((q) => q.world).length : 0;
+    add(clear(box),
+      h('h2', { class: 'section-title' }, 'Олимпиадаға дайындық жинағы', h('span', { class: 'pill pill-bjb' }, '5–11-сыныптар · автоматты тексеру')),
+      h('div', { class: 'chips' }, PREP_GRADES.map((x) => h('button', { class: 'chip' + (x === g ? ' active' : ''), onclick: () => { state.prepGrade = x; draw(); } }, `${x}-сынып`))),
+      h('div', { class: 'card olymp-card' },
+        h('div', { class: 'olymp-head' }, h('span', { class: 'grade-badge' }, g, h('small', null, 'сынып')),
+          h('div', null, h('div', { class: 'eyebrow' }, PREP_CONTENT[g]), h('h2', null, `Тест · ${tests.length} нұсқа × ${tests[0]?.questions.length || 0} сұрақ`))),
+        h('table', { class: 'table spec-table' },
+          h('thead', null, h('tr', null, h('th', null, 'Деңгей'), h('th', null, 'Сұрақтар'), h('th', null, 'Әр сұраққа'), h('th', null, 'Барлығы'))),
+          h('tbody', null, PREP_LEVELS.map(([lv, range, b]) => { const [a, z] = range.split('–').map(Number); return h('tr', null, h('td', null, `${lv} деңгей`), h('td', null, range), h('td', null, `${b} балл`), h('td', null, `${(z - a + 1) * b} балл`)); }),
+            h('tr', null, h('td', null, h('b', null, 'Жиыны')), h('td', null, '30'), h('td', null, ''), h('td', null, h('b', null, `${max} балл`))))),
+        h('p', { class: 'muted small' }, `Уақыты: ${tests[0]?.minutes} минут. A–D нұсқаларынан бір дұрыс жауап. Әр нұсқада дүниежүзі тарихы сұрақтары бар (шамамен ${world}). III деңгейде қысқа оқу мәтіні беріледі.`),
+        h('div', { class: 'variant-grid' }, tests.map((s) => variantTile(s, `${s.n}-нұсқа`))),
+        h('p', { class: 'muted small' }, '⚙️ Тапсырған соң: жалпы балл, I/II/III деңгей бойынша нәтиже, әр сұрақтың негіздемесі және қате жауапқа сәйкес «Қатені талдау» тапсырмасы.')),
+      essays.length
+        ? h('div', { class: 'card olymp-card' },
+          h('div', { class: 'olymp-head' }, h('span', { class: 'grade-badge' }, g, h('small', null, 'сынып')),
+            h('div', null, h('div', { class: 'eyebrow' }, 'Эссе · 45 минут · 20 балл · мұғалім бағалайды'), h('h2', null, `Олимпиада эссесі · ${essays.length} нұсқа`))),
+          essays.map((s) => h('div', { class: 'set-row', 'data-set': s.id },
+            h('div', { class: 'set-info' }, h('b', null, `${s.n}. ${s.topic}`), h('span', { class: 'muted small' }, s.questions[0].q.split('\n')[0])),
+            h('div', { class: 'set-actions' }, h('span', { class: 'variant-best' }),
+              h('a', { class: 'btn btn-primary btn-sm', href: testHref(s.id, 'exam') }, isTeacher ? 'Тапсырманы көру' : 'Жазуды бастау')))),
+          h('details', { class: 'rubric' }, h('summary', null, 'Бағалау критерийлері (20 балл)'),
+            h('table', { class: 'table' }, h('tbody', null, PREP_ESSAY_CRITERIA.map((c, i) => h('tr', null, h('td', null, `${i + 1}.`), h('td', null, h('b', null, c.t), h('div', { class: 'muted small' }, c.d)), h('td', { class: 'nowrap' }, h('b', null, `${c.max} балл`))))))),
+          h('details', { class: 'rubric' }, h('summary', null, '💡 Эссені қалай құрастыру керек?'),
+            h('ol', { class: 'tips' }, ESSAY_TIPS_20.map(([t, d]) => h('li', null, h('b', null, t + '. '), d)))))
+        : h('p', { class: 'muted small' }, 'Эссе нұсқалары 9–11-сыныптарға арналған.'),
+      h('p', { class: 'muted small' }, 'ℹ️ ', PREP_NOTE));
+    markDone(box);
+  };
+  draw();
+  return box;
+}
+const ESSAY_TIPS_20 = [
+  ['Тезис', 'Сұраққа нақты, талқылауға болатын жауаптан баста: «Менің ойымша, … өйткені …».'],
+  ['Үш дәлел', 'Кемінде үш нақты тарихи дерек келтір: дата, тұлға, құжат, сан. Әр дәлелден кейін оның тезисті қалай қолдайтынын түсіндір.'],
+  ['Себеп пен салыстыру', '«Неге?» және «Неге әкелді?» сұрақтарына жауап бер; екі құбылысты нақты өлшем бойынша салыстыр.'],
+  ['Баламалы пікір', 'Қарсы ұстанымды әділ келтіріп, оны дәлелмен бағала.'],
+  ['Дерек мәдениеті', 'Деректің түрін не авторын ата; факт пен пікірді ажыратып, кемінде бір шектеуін көрсет.'],
+];
 
 // ───────── Хронология: 100 дата ─────────
 function chronologyPage() {
@@ -517,6 +661,7 @@ async function resultPage(id) {
       h('div', { class: 'review-top' }, h('span', { class: 'q-num' }, it.type === 'table' ? `Әдіс: ${it.table?.method || ''}` : `${it.n}-сұрақ · эссе`), h('span', { class: `badge ${graded ? '' : 'pending'}` }, graded ? `${it.points}/${it.max}` : '⏳ бағалануда')),
       h('p', { class: 'q-text' }, it.q),
       it.type === 'table' && it.table ? tableView(it.table) : h('div', { class: 'essay-text' }, it.given),
+      isTeacher && it.type === 'essay' ? essayGuide(r.setId) : null,
       isTeacher
         ? h('div', { class: 'grade-box' },
           (it.criteria || []).map((c, k) => h('label', { class: 'grade-row' }, h('span', null, `${k + 1}. ${c.t}`),
@@ -540,7 +685,8 @@ async function resultPage(id) {
         h('div', { class: 'answers' },
           h('div', null, h('span', { class: 'muted small' }, 'Берілген жауап'), h('div', null, it.given)),
           h('div', null, h('span', { class: 'muted small' }, 'Дұрыс жауап'), h('div', null, it.correct))),
-        it.explain ? h('p', { class: 'explain' }, '💡 ', it.explain) : null));
+        it.explain ? h('p', { class: 'explain' }, '💡 ', it.explain) : null,
+        it.an && it.points < it.max ? analysisLink(it.an) : null));
     });
     if (!list.firstChild) list.appendChild(h('p', { class: 'empty' }, 'Қате жауап жоқ. Тамаша нәтиже! 🎉'));
   };
@@ -574,6 +720,7 @@ async function resultPage(id) {
         h('div', { class: 'score' }, h('b', null, wait ? '—' : r.score), ` / ${r.max} ұпай`),
         h('p', null, verdict),
         !isTeacher && r.setId ? h('a', { class: 'btn btn-ghost btn-sm', href: `#/test/${encodeURIComponent(r.setId)}/${r.mode}` }, '↻ Қайта тапсыру') : null)),
+    levelSummary(items),
     h('div', { class: 'review-head' }, h('h2', null, hasEssay ? 'Жұмысты талдау' : 'Жауаптарды талдау'),
       hasEssay ? null : h('label', { class: 'switch' }, h('input', { type: 'checkbox', onchange: (e) => { onlyWrong = e.target.checked; drawList(); } }), ' Тек қателерді көрсету')),
     list,
@@ -584,16 +731,57 @@ async function resultPage(id) {
   drawList(); showTotal();
 }
 
+// Автоматты бағалау: деңгейлер (A/B/C немесе I/II/III) бойынша ұпай
+function levelSummary(items) {
+  const rows = new Map();
+  for (const it of items) {
+    if (!it.level) continue;
+    const x = rows.get(it.level) || { n: 0, ok: 0, points: 0, max: 0 };
+    x.n++; x.ok += it.points === it.max ? 1 : 0; x.points += it.points; x.max += it.max;
+    rows.set(it.level, x);
+  }
+  if (!rows.size) return null;
+  const order = ['A', 'B', 'C', 'I', 'II', 'III'];
+  const list = [...rows].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+  return h('div', { class: 'card level-summary' },
+    h('h2', null, 'Деңгейлер бойынша нәтиже'),
+    h('div', { class: 'level-grid' }, list.map(([lv, x]) => { const p = pct(x.points, x.max); return h('div', { class: 'level-cell' },
+      h('span', { class: 'muted small' }, LEVEL_LABEL[lv] || lv),
+      h('b', null, `${x.points} / ${x.max}`),
+      h('div', { class: 'bar' }, h('span', { class: levelClass(p), style: `width:${p}%` })),
+      h('span', { class: 'muted small' }, `${x.ok} / ${x.n} дұрыс · ${p}%`)); })),
+    h('p', { class: 'muted small' }, 'Төменгі деңгейде қате көп болса — алдымен фактілер мен даталарды қайтала; жоғары деңгейде — дерек мәтінін талдауға жаттық.'));
+}
+// Олимпиада сұрағына бекітілген талдау тапсырмасы
+function analysisLink(anId) {
+  const s = getSet(anId);
+  if (!s) return null;
+  return h('a', { class: 'an-link', href: testHref(s.id, 'practice') }, '🔍 Қатені талдау: ', h('b', null, `${s.n}. ${s.method}`), ` — ${s.topic}`);
+}
+// Олимпиадаға дайындық эссесі: мұғалімге арналған бағалау бағдары
+function essayGuide(setId) {
+  const s = getSet(setId);
+  if (!s || !s.guide) return null;
+  return h('details', { class: 'rubric' }, h('summary', null, '👩‍🏫 Мұғалімге: бағалау бағдары'),
+    h('p', { class: 'small' }, h('b', null, 'Қолдануға болатын дәлелдер: '), s.guide.evidence),
+    h('p', { class: 'small' }, h('b', null, 'Қабылданатын ұстанымдар: '), s.guide.positions),
+    h('p', { class: 'small' }, h('b', null, 'Жиі қате: '), s.guide.mistakes),
+    h('table', { class: 'table' }, h('tbody', null, PREP_ESSAY_CRITERIA.map((c, i) => h('tr', null, h('td', null, `${i + 1}.`), h('td', null, h('b', null, c.t), h('div', { class: 'muted small' }, c.d)), h('td', { class: 'nowrap' }, `${c.max} балл`))))));
+}
+
 // Оқушы толтырған әдіс кестесі (нәтиже бетінде)
 function tableView(t) {
   const fields = (list) => list.filter((f) => f.text).map((f) => h('div', { class: 'tv-field' }, h('span', { class: 'muted small' }, f.label), h('div', null, f.text)));
   const hasLabels = t.rows.some((r) => !/^\d+$/.test(r.label));
-  const head = hasLabels ? t.columns : ['№', ...t.columns];
+  const sample = Array.isArray(t.sample) && t.sample.length === t.rows.length ? t.sample : null;
+  const head = [...(hasLabels ? t.columns : ['№', ...t.columns]), ...(sample ? ['Толтырылған үлгі'] : [])];
   return h('div', { class: 'table-view' },
     fields(t.pre),
+    sample ? h('p', { class: 'muted small' }, '🔍 Өз жауабыңды үлгімен салыстыр: қай қадамда дерек жетіспеді, қай қорытынды дәлелсіз қалды?') : null,
     h('div', { class: 'table-wrap' }, h('table', { class: 'table method-table' },
       h('thead', null, h('tr', null, head.map((c) => h('th', null, c)))),
-      h('tbody', null, t.rows.map((r) => h('tr', null, h('th', { scope: 'row', class: 'row-label' }, r.label), r.cells.map((c) => h('td', null, c || h('span', { class: 'muted' }, '—')))))))),
+      h('tbody', null, t.rows.map((r, i) => h('tr', null, h('th', { scope: 'row', class: 'row-label' }, r.label), r.cells.map((c) => h('td', null, c || h('span', { class: 'muted' }, '—'))),
+        sample ? h('td', { class: 'sample-cell' }, sample[i]) : null))))),
     fields(t.post),
     t.reflect ? h('div', { class: 'tv-field tv-reflect' }, h('span', { class: 'muted small' }, t.reflect.label), h('div', null, t.reflect.text || '— (жауап берілмеген)')) : null);
 }

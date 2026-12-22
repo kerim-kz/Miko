@@ -1,5 +1,5 @@
 // Ұпай есептеу ережелері (ҰБТ форматы бойынша)
-//  single  — 1 ұпай
+//  single  — 1 ұпай (немесе q.points: олимпиадаға дайындық жинағында 1/2/3 балл)
 //  multi   — 2 ұпай: толық дұрыс 2, бір қате (артық не жетіспейтін) 1, әйтпесе 0
 //  order   — 1 ұпай: тек толық дұрыс реттілік
 //  match   — 2 ұпай: барлық жұп дұрыс 2, бір қате 1, әйтпесе 0
@@ -10,6 +10,7 @@ export const isManual = (q) => q.type === 'essay' || q.type === 'table';
 
 export function questionMax(q) {
   if (isManual(q)) return q.max || 10;
+  if (q.type === 'single') return q.points || 1;
   return q.type === 'multi' || q.type === 'match' ? 2 : 1;
 }
 
@@ -19,7 +20,7 @@ export function scoreQuestion(q, given) {
   const max = questionMax(q);
   let points = 0;
   if (q.type === 'single') {
-    points = given === q.answer ? 1 : 0;
+    points = given === q.answer ? max : 0;
   } else if (q.type === 'multi') {
     const chosen = new Set(Array.isArray(given) ? given : []);
     if (chosen.size > 0) {

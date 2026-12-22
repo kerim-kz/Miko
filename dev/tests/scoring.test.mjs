@@ -13,6 +13,13 @@ test('single: 1 ұпай', () => {
   assert.deepEqual(scoreQuestion(single, undefined), { points: 0, max: 1, correct: false });
 });
 
+test('single + points: олимпиадаға дайындықтағы 2 және 3 балдық сұрақтар', () => {
+  const w3 = { ...single, points: 3 };
+  assert.deepEqual(scoreQuestion(w3, 2), { points: 3, max: 3, correct: true });
+  assert.deepEqual(scoreQuestion(w3, 0), { points: 0, max: 3, correct: false });
+  assert.equal(maxPoints([single, { ...single, points: 2 }, w3]), 6);
+});
+
 test('multi: толық дұрыс 2, бір қате 1, әйтпесе 0', () => {
   assert.equal(scoreQuestion(multi, [3, 0]).points, 2);
   assert.equal(scoreQuestion(multi, [0]).points, 1);          // біреуі жетіспейді
